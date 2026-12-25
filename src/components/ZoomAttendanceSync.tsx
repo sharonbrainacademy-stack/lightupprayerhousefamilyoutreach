@@ -9,7 +9,7 @@ import {
   Search, Plus, Check, X, Filter, Calendar, ExternalLink, ArrowRight, 
   Video, Sparkles, Eye, MessageCircle, ClipboardPaste, Download,
   ChevronLeft, ChevronRight, UserCheck, RotateCcw, Edit3, UserX, 
-  XCircle, HeartHandshake, Copy, Share2
+  XCircle, HeartHandshake, Copy, Share2, Upload
 } from 'lucide-react';
 import { 
   collection, onSnapshot, doc, updateDoc, setDoc, addDoc, deleteDoc, 
@@ -20,7 +20,8 @@ import { db } from '../lib/firebase';
 import { UserProfile, ZoomSessionItem, ZoomParticipantLog } from '../types';
 import { 
   getTodayDateString, findMemberForGuestLog, 
-  isAttendeeMatchingMember, purgeDuplicateGuestZoomLogs 
+  isAttendeeMatchingMember, purgeDuplicateGuestZoomLogs,
+  computeAttendanceTotals, getLatestAttendedDate
 } from '../lib/attendance';
 import { cn } from '../lib/utils';
 import { getMemberWhatsAppCommunity, WHATSAPP_COMMUNITY_OPTIONS } from '../lib/whatsapp';
@@ -124,6 +125,10 @@ export default function ZoomAttendanceSync({ members, onRefreshMembers, onNaviga
   const [isProcessing, setIsProcessing] = useState(false);
   const [syncSuccessMsg, setSyncSuccessMsg] = useState('');
   const [syncErrorMsg, setSyncErrorMsg] = useState('');
+  const zoomFileInputRef = useRef<HTMLInputElement | null>(null);
+  const whatsappFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [uploadedZoomFileName, setUploadedZoomFileName] = useState('');
+  const [uploadedWhatsappFileName, setUploadedWhatsappFileName] = useState('');
 
   // Active Session for Manual Correction
   const [syncedSessionCorrection, setSyncedSessionCorrection] = useState<SyncedSessionCorrection | null>(null);
@@ -217,6 +222,179 @@ export default function ZoomAttendanceSync({ members, onRefreshMembers, onNaviga
       return `${dmyMatch[3]}-${month}-${day}`;
     }
     return null;
+  };
+
+  // Helper: Parse a single CSV line handling quoted fields
+  const splitCsvLine = (line: string): string[] => {
+    const cells: string[] = [];
+    let current = '';
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === '"') {
+        if (inQuotes && line[i + 1] === '"') {
+          current += '"';
+          i++;
+        } else {
+          inQuotes = !inQuotes;
+        }
+      } else if (ch === ',' && !inQuotes) {
+        cells.push(current.trim());
+        current = '';
+      } else {
+        current += ch;
+      }
+    }
+    cells.push(current.trim());
+    return cells;
+  };
+
+  // Helper: Convert an uploaded Zoom CSV report into clean lines for parseZoomText
+  const convertZoomCsvToLines = (rawText: string): { formattedText: string; count: number; detectedDate: string | null } => {
+    const cleanText = rawText.replace(/^\uFEFF/, ''); // strip UTF-8 BOM
+    const lines = cleanText.split(/\r\n|\n|\r/).filter(l => l.trim().length > 0);
+    if (lines.length === 0) return { formattedText: '', count: 0, detectedDate: null };
+
+    // Locate the participant header row (Zoom sometimes adds meeting metadata rows above it)
+    let headerIdx = -1;
+    let headers: string[] = [];
+    for (let i = 0; i < Math.min(lines.length, 15); i++) {
+      const cols = splitCsvLine(lines[i]).map(h => h.toLowerCase());
+      const hasName = cols.some(c => c.includes('name'));
+      const hasZoomCol = cols.some(c => c.includes('duration') || c.includes('email') || c.includes('join time') || c.includes('leave time'));
+      if (hasName && hasZoomCol) {
+        headerIdx = i;
+        headers = cols;
+        break;
+      }
+    }
+
+    // Extract date from any metadata line above header if present
+    let detectedDate: string | null = null;
+    if (headerIdx > 0) {
+      detectedDate = extractDateFromString(lines.slice(0, headerIdx).join('\n'));
+    } else if (headerIdx === -1) {
+      return { formattedText: cleanText, count: lines.length, detectedDate: extractDateFromString(cleanText) };
+    }
+
+    const nameIdx = headers.findIndex(h => h.includes('name (original name)') || h === 'name' || h.includes('user name') || h.includes('participant'));
+    const fallbackNameIdx = nameIdx !== -1 ? nameIdx : headers.findIndex(h => h.includes('name'));
+    const emailIdx = headers.findIndex(h => h.includes('email'));
+    const durationIdx = headers.findIndex(h => h.includes('duration'));
+    const joinIdx = headers.findIndex(h => h.includes('join time'));
+
+    // Combine repeated rejoin rows for the same participant (sum duration segments)
+    const grouped = new Map<string, { name: string; email: string; duration: number }>();
+
+    for (let i = headerIdx + 1; i < lines.length; i++) {
+      const row = splitCsvLine(lines[i]);
+      const rawName = (fallbackNameIdx !== -1 ? row[fallbackNameIdx] : '') || '';
+      const rawEmail = (emailIdx !== -1 ? row[emailIdx] : '') || '';
+      const rawDur = (durationIdx !== -1 ? row[durationIdx] : '') || '';
+      const rawJoin = (joinIdx !== -1 ? row[joinIdx] : '') || '';
+
+      if (!detectedDate && rawJoin) {
+        detectedDate = extractDateFromString(rawJoin);
+      }
+
+      const name = rawName.trim();
+      const email = rawEmail.trim();
+      if (!name && !email) continue;
+
+      const parsedDur = parseInt(rawDur.replace(/[^\d]/g, ''), 10);
+      const mins = Number.isFinite(parsedDur) && parsedDur > 0 ? parsedDur : 0;
+
+      const key = (email || name).toLowerCase();
+      const existing = grouped.get(key);
+      if (existing) {
+        existing.duration = Math.min(600, existing.duration + mins);
+        if (!existing.email && email) existing.email = email;
+      } else {
+        grouped.set(key, {
+          name: name || email.split('@')[0],
+          email,
+          duration: mins,
+        });
+      }
+    }
+
+    const formattedLines = Array.from(grouped.values()).map(p => {
+      const durPart = p.duration > 0 ? ` ${p.duration} mins` : '';
+      const emailPart = p.email ? ` (${p.email})` : '';
+      return `${p.name}${emailPart}${durPart}`;
+    });
+
+    return {
+      formattedText: formattedLines.join('\n'),
+      count: formattedLines.length,
+      detectedDate,
+    };
+  };
+
+  const handleZoomFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setSyncErrorMsg('');
+    setSyncSuccessMsg('');
+
+    try {
+      const text = await file.text();
+      if (!text.trim()) {
+        setSyncErrorMsg(`The uploaded file "${file.name}" is empty.`);
+        return;
+      }
+
+      const isCsv = file.name.toLowerCase().endsWith('.csv');
+      if (isCsv) {
+        const result = convertZoomCsvToLines(text);
+        if (!result.formattedText.trim()) {
+          setSyncErrorMsg(`No participant rows were found inside "${file.name}".`);
+          return;
+        }
+        setZoomPastedText(result.formattedText);
+        if (result.detectedDate) setMeetingDate(result.detectedDate);
+        setUploadedZoomFileName(file.name);
+        setSyncSuccessMsg(`Loaded ${result.count} participant(s) from "${file.name}". Click "Mark Attendance From Records" to continue.`);
+      } else {
+        const lineCount = text.split(/\r\n|\n|\r/).filter(l => l.trim()).length;
+        const detected = extractDateFromString(text);
+        setZoomPastedText(text.replace(/^\uFEFF/, ''));
+        if (detected) setMeetingDate(detected);
+        setUploadedZoomFileName(file.name);
+        setSyncSuccessMsg(`Loaded ${lineCount} line(s) from "${file.name}". Click "Mark Attendance From Records" to continue.`);
+      }
+    } catch (err: any) {
+      setSyncErrorMsg(`Could not read "${file.name}": ${err?.message || 'Unknown error'}`);
+    }
+  };
+
+  const handleWhatsappFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setSyncErrorMsg('');
+    setSyncSuccessMsg('');
+
+    try {
+      const text = await file.text();
+      if (!text.trim()) {
+        setSyncErrorMsg(`The uploaded file "${file.name}" is empty.`);
+        return;
+      }
+
+      const cleanText = text.replace(/^\uFEFF/, '');
+      const lineCount = cleanText.split(/\r\n|\n|\r/).filter(l => l.trim()).length;
+      const detected = extractDateFromString(cleanText);
+      setWhatsappPastedText(cleanText);
+      if (detected) setMeetingDate(detected);
+      setUploadedWhatsappFileName(file.name);
+      setSyncSuccessMsg(`Loaded ${lineCount} line(s) from "${file.name}". Click "Mark Attendance From Records" to continue.`);
+    } catch (err: any) {
+      setSyncErrorMsg(`Could not read "${file.name}": ${err?.message || 'Unknown error'}`);
+    }
   };
 
   // 1. EXTRACT FROM ZOOM PASTED TEXT
@@ -486,7 +664,7 @@ export default function ZoomAttendanceSync({ members, onRefreshMembers, onNaviga
       const sessionId = sessionDocRef.id;
 
       // 5. Commit Participant Logs & Credit Matched Members
-      const batch = writeBatch(db);
+      let batch = writeBatch(db);
       let batchCount = 0;
       const createdLogs: SyncedCorrectionRow[] = [];
       const isToday = activeMeetingDate === getTodayDateString();
@@ -526,25 +704,26 @@ export default function ZoomAttendanceSync({ members, onRefreshMembers, onNaviga
         });
         batchCount++;
 
-        // Update Member User Record (attendance days and minutes)
+        // Update Member User Record (attendance days and minutes without double-counting same date)
         const userRef = doc(db, 'users', uid);
         const currentDaysList = Array.isArray(mem.attendanceDaysList) ? [...mem.attendanceDaysList] : [];
-        if (!currentDaysList.includes(activeMeetingDate)) {
-          currentDaysList.push(activeMeetingDate);
-        }
+        const updatedDaysList = Array.from(new Set([...currentDaysList, activeMeetingDate]));
         const dailyMap = mem.dailyMinutes ? { ...mem.dailyMinutes } : {};
-        dailyMap[activeMeetingDate] = (dailyMap[activeMeetingDate] || 0) + record.duration;
+        dailyMap[activeMeetingDate] = Math.max(dailyMap[activeMeetingDate] || 0, record.duration);
+        const totals = computeAttendanceTotals(dailyMap);
 
         const updateData: any = {
-          totalMinutes: (mem.totalMinutes || 0) + record.duration,
-          lastAttendedDate: activeMeetingDate,
-          attendanceDaysList: currentDaysList,
-          attendanceCount: currentDaysList.length,
+          totalMinutes: totals.totalMinutes,
+          thisYearMinutes: totals.thisYearMinutes,
+          thisWeekMinutes: totals.thisWeekMinutes,
+          lastAttendedDate: getLatestAttendedDate(updatedDaysList),
+          attendanceDaysList: updatedDaysList,
+          attendanceCount: updatedDaysList.length,
           dailyMinutes: dailyMap,
           lastActiveAt: serverTimestamp()
         };
         if (isToday) {
-          updateData.todayMinutes = (mem.todayMinutes || 0) + record.duration;
+          updateData.todayMinutes = dailyMap[activeMeetingDate];
         }
 
         batch.update(userRef, updateData);
@@ -552,6 +731,7 @@ export default function ZoomAttendanceSync({ members, onRefreshMembers, onNaviga
 
         if (batchCount >= 450) {
           await batch.commit();
+          batch = writeBatch(db);
           batchCount = 0;
         }
       }
@@ -593,6 +773,7 @@ export default function ZoomAttendanceSync({ members, onRefreshMembers, onNaviga
 
         if (batchCount >= 450) {
           await batch.commit();
+          batch = writeBatch(db);
           batchCount = 0;
         }
       }
@@ -711,26 +892,34 @@ export default function ZoomAttendanceSync({ members, onRefreshMembers, onNaviga
           const minutesToAdjust = isCurrentlyPresent ? (item.durationMinutes || meetingDurationMinutes) : assignedMinutes;
 
           if (isCurrentlyPresent) {
-            // Reversing to ABSENT
+            // Reversing to ABSENT and recomputing exact totals/count/latest date
             delete currentDailyMap[item.date];
+            const updatedDays = currentDaysList.filter(d => d !== item.date);
+            const totals = computeAttendanceTotals(currentDailyMap);
             await updateDoc(userRef, {
               attendanceDaysList: arrayRemove(item.date),
-              attendanceCount: Math.max(0, (mem.attendanceCount || currentDaysList.length) - 1),
-              totalMinutes: Math.max(0, (mem.totalMinutes || 0) - minutesToAdjust),
+              attendanceCount: updatedDays.length,
+              totalMinutes: totals.totalMinutes,
+              thisYearMinutes: totals.thisYearMinutes,
+              thisWeekMinutes: totals.thisWeekMinutes,
+              lastAttendedDate: getLatestAttendedDate(updatedDays),
               dailyMinutes: currentDailyMap,
-              ...(isToday ? { todayMinutes: Math.max(0, (mem.todayMinutes || 0) - minutesToAdjust) } : {})
+              ...(isToday ? { todayMinutes: 0 } : {})
             });
           } else {
-            // Marking as PRESENT
-            const isNewDay = !currentDaysList.includes(item.date);
-            currentDailyMap[item.date] = assignedMinutes;
+            // Marking as PRESENT without double-counting or moving lastAttendedDate backward
+            const updatedDays = Array.from(new Set([...currentDaysList, item.date]));
+            currentDailyMap[item.date] = Math.max(currentDailyMap[item.date] || 0, assignedMinutes);
+            const totals = computeAttendanceTotals(currentDailyMap);
             await updateDoc(userRef, {
               attendanceDaysList: arrayUnion(item.date),
-              lastAttendedDate: item.date,
-              attendanceCount: increment(isNewDay ? 1 : 0),
-              totalMinutes: (mem.totalMinutes || 0) + assignedMinutes,
+              lastAttendedDate: getLatestAttendedDate(updatedDays),
+              attendanceCount: updatedDays.length,
+              totalMinutes: totals.totalMinutes,
+              thisYearMinutes: totals.thisYearMinutes,
+              thisWeekMinutes: totals.thisWeekMinutes,
               dailyMinutes: currentDailyMap,
-              ...(isToday ? { todayMinutes: (mem.todayMinutes || 0) + assignedMinutes } : {})
+              ...(isToday ? { todayMinutes: currentDailyMap[item.date] } : {})
             });
           }
         }
@@ -810,16 +999,20 @@ export default function ZoomAttendanceSync({ members, onRefreshMembers, onNaviga
       if (matchedMem?.uid) {
         const userRef = doc(db, 'users', matchedMem.uid);
         const currentDaysList = Array.isArray(matchedMem.attendanceDaysList) ? [...matchedMem.attendanceDaysList] : [];
-        const isNewDay = !currentDaysList.includes(syncedSessionCorrection.date);
+        const updatedDays = Array.from(new Set([...currentDaysList, syncedSessionCorrection.date]));
         const dailyMap = matchedMem.dailyMinutes ? { ...matchedMem.dailyMinutes } : {};
-        dailyMap[syncedSessionCorrection.date] = duration;
+        dailyMap[syncedSessionCorrection.date] = Math.max(dailyMap[syncedSessionCorrection.date] || 0, duration);
+        const totals = computeAttendanceTotals(dailyMap);
 
         await updateDoc(userRef, {
           attendanceDaysList: arrayUnion(syncedSessionCorrection.date),
-          lastAttendedDate: syncedSessionCorrection.date,
-          attendanceCount: increment(isNewDay ? 1 : 0),
-          totalMinutes: (matchedMem.totalMinutes || 0) + duration,
-          dailyMinutes: dailyMap
+          lastAttendedDate: getLatestAttendedDate(updatedDays),
+          attendanceCount: updatedDays.length,
+          totalMinutes: totals.totalMinutes,
+          thisYearMinutes: totals.thisYearMinutes,
+          thisWeekMinutes: totals.thisWeekMinutes,
+          dailyMinutes: dailyMap,
+          ...(syncedSessionCorrection.date === getTodayDateString() ? { todayMinutes: dailyMap[syncedSessionCorrection.date] } : {})
         });
       }
 
@@ -1491,21 +1684,37 @@ Guest Visitor London 45 mins`;
 
           {/* Dual Dedicated Paste Stations: Zoom & WhatsApp */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            {/* Box 1: Paste Zoom Attendance Record */}
+            {/* Box 1: Upload or Paste Zoom Attendance Record */}
             <div className="bg-white rounded-3xl p-6 border-2 border-blue-100 shadow-sm flex flex-col justify-between space-y-4">
               <div className="space-y-2">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center space-x-2.5">
                     <div className="w-10 h-10 rounded-2xl bg-blue-600 text-white flex items-center justify-center shadow-md shadow-blue-500/20">
                       <Video size={20} />
                     </div>
                     <div>
-                      <h4 className="text-base font-black text-[#1A1F3C]">Paste Zoom Record</h4>
-                      <p className="text-[11px] text-gray-400 font-medium">Participant window text, chat export, or meeting log</p>
+                      <h4 className="text-base font-black text-[#1A1F3C]">Upload or Paste Zoom Record</h4>
+                      <p className="text-[11px] text-gray-400 font-medium">Upload Zoom CSV/TXT report or paste participant list</p>
                     </div>
                   </div>
 
                   <div className="flex items-center space-x-2">
+                    <input
+                      ref={zoomFileInputRef}
+                      type="file"
+                      accept=".csv,.txt,.log,text/csv,text/plain"
+                      onChange={handleZoomFileUpload}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => zoomFileInputRef.current?.click()}
+                      className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-[10px] font-black uppercase tracking-wider cursor-pointer transition-colors flex items-center space-x-1 shadow-sm"
+                      title="Upload Zoom CSV or TXT attendance report"
+                    >
+                      <Upload size={12} />
+                      <span>Upload CSV/TXT</span>
+                    </button>
                     <button
                       type="button"
                       onClick={handlePasteSampleZoom}
@@ -1517,7 +1726,10 @@ Guest Visitor London 45 mins`;
                     {zoomPastedText && (
                       <button
                         type="button"
-                        onClick={() => setZoomPastedText('')}
+                        onClick={() => {
+                          setZoomPastedText('');
+                          setUploadedZoomFileName('');
+                        }}
                         className="px-2 py-1 bg-gray-100 hover:bg-gray-200 text-gray-500 rounded-lg text-[10px] font-bold cursor-pointer"
                       >
                         Clear
@@ -1526,11 +1738,20 @@ Guest Visitor London 45 mins`;
                   </div>
                 </div>
 
+                {uploadedZoomFileName && (
+                  <div className="text-[11px] font-bold text-blue-700 bg-blue-50 border border-blue-200 rounded-xl px-3 py-1.5 flex items-center justify-between">
+                    <span className="truncate">File loaded: {uploadedZoomFileName}</span>
+                  </div>
+                )}
+
                 <textarea
                   rows={9}
                   value={zoomPastedText}
-                  onChange={(e) => setZoomPastedText(e.target.value)}
-                  placeholder={`Paste Zoom attendee list or chat records here...\n\nExample:\nPastor Osaro Aghedo (Host) 90 mins\nSister Grace Oladipo (grace@example.com) 60 mins\nBrother Emmanuel 75 mins\nDeaconess Mary Johnson 60 mins\nGuest Visitor London 45 mins`}
+                  onChange={(e) => {
+                    setZoomPastedText(e.target.value);
+                    if (uploadedZoomFileName) setUploadedZoomFileName('');
+                  }}
+                  placeholder={`Upload a Zoom CSV/TXT report above or paste Zoom attendee list here...\n\nExample:\nPastor Osaro Aghedo (Host) 90 mins\nSister Grace Oladipo (grace@example.com) 60 mins\nBrother Emmanuel 75 mins\nDeaconess Mary Johnson 60 mins\nGuest Visitor London 45 mins`}
                   className="w-full p-4 bg-blue-50/20 rounded-2xl text-xs font-mono border border-blue-200 outline-none focus:ring-2 focus:ring-blue-500 transition-all placeholder:text-gray-400"
                 />
               </div>
@@ -1538,30 +1759,46 @@ Guest Visitor London 45 mins`;
               <div className="flex items-center justify-between text-[11px] text-gray-400 pt-1">
                 <span>
                   {zoomPastedText ? (
-                    <strong className="text-blue-600">{zoomPastedText.split('\n').filter(l => l.trim()).length} lines pasted</strong>
+                    <strong className="text-blue-600">{zoomPastedText.split('\n').filter(l => l.trim()).length} lines ready</strong>
                   ) : (
-                    'Copy names from Zoom meeting window and paste here'
+                    'Upload Zoom CSV/TXT report or paste names here'
                   )}
                 </span>
                 <span className="text-[10px] bg-blue-50 text-blue-800 px-2 py-0.5 rounded font-bold">Zoom Source</span>
               </div>
             </div>
 
-            {/* Box 2: Paste WhatsApp Attendance Record */}
+            {/* Box 2: Upload or Paste WhatsApp Attendance Record */}
             <div className="bg-white rounded-3xl p-6 border-2 border-emerald-100 shadow-sm flex flex-col justify-between space-y-4">
               <div className="space-y-2">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center space-x-2.5">
                     <div className="w-10 h-10 rounded-2xl bg-emerald-600 text-white flex items-center justify-center shadow-md shadow-emerald-500/20">
                       <MessageCircle size={20} />
                     </div>
                     <div>
-                      <h4 className="text-base font-black text-[#1A1F3C]">Paste WhatsApp Record</h4>
-                      <p className="text-[11px] text-gray-400 font-medium">WhatsApp prayer group roll call, check-ins, or chat</p>
+                      <h4 className="text-base font-black text-[#1A1F3C]">Upload or Paste WhatsApp Record</h4>
+                      <p className="text-[11px] text-gray-400 font-medium">Upload exported chat TXT/CSV or paste roll call</p>
                     </div>
                   </div>
 
                   <div className="flex items-center space-x-2">
+                    <input
+                      ref={whatsappFileInputRef}
+                      type="file"
+                      accept=".txt,.csv,text/plain,text/csv"
+                      onChange={handleWhatsappFileUpload}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => whatsappFileInputRef.current?.click()}
+                      className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[10px] font-black uppercase tracking-wider cursor-pointer transition-colors flex items-center space-x-1 shadow-sm"
+                      title="Upload WhatsApp TXT or CSV chat export"
+                    >
+                      <Upload size={12} />
+                      <span>Upload TXT/CSV</span>
+                    </button>
                     <button
                       type="button"
                       onClick={handlePasteSampleWhatsApp}
@@ -1573,7 +1810,10 @@ Guest Visitor London 45 mins`;
                     {whatsappPastedText && (
                       <button
                         type="button"
-                        onClick={() => setWhatsappPastedText('')}
+                        onClick={() => {
+                          setWhatsappPastedText('');
+                          setUploadedWhatsappFileName('');
+                        }}
                         className="px-2 py-1 bg-gray-100 hover:bg-gray-200 text-gray-500 rounded-lg text-[10px] font-bold cursor-pointer"
                       >
                         Clear
@@ -1582,11 +1822,20 @@ Guest Visitor London 45 mins`;
                   </div>
                 </div>
 
+                {uploadedWhatsappFileName && (
+                  <div className="text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-1.5 flex items-center justify-between">
+                    <span className="truncate">File loaded: {uploadedWhatsappFileName}</span>
+                  </div>
+                )}
+
                 <textarea
                   rows={9}
                   value={whatsappPastedText}
-                  onChange={(e) => setWhatsappPastedText(e.target.value)}
-                  placeholder={`Paste WhatsApp prayer attendance list or roll call here...\n\nExample:\n[10/26/26, 6:05:12 AM] Sis Blessing: Present 🙏\n[10/26/26, 6:08:30 AM] Bro David (Lagos): Online for prayers\n1. Pastor Osaro Aghedo\n2. Sis Mary Johnson - Present\n3. Bro Emmanuel - Online\n+234 801 234 5678 - Sis Esther (Benin)`}
+                  onChange={(e) => {
+                    setWhatsappPastedText(e.target.value);
+                    if (uploadedWhatsappFileName) setUploadedWhatsappFileName('');
+                  }}
+                  placeholder={`Upload a WhatsApp TXT/CSV export above or paste attendance list here...\n\nExample:\n[10/26/26, 6:05:12 AM] Sis Blessing: Present 🙏\n[10/26/26, 6:08:30 AM] Bro David (Lagos): Online for prayers\n1. Pastor Osaro Aghedo\n2. Sis Mary Johnson - Present\n3. Bro Emmanuel - Online\n+234 801 234 5678 - Sis Esther (Benin)`}
                   className="w-full p-4 bg-emerald-50/20 rounded-2xl text-xs font-mono border border-emerald-200 outline-none focus:ring-2 focus:ring-emerald-500 transition-all placeholder:text-gray-400"
                 />
               </div>
@@ -1594,9 +1843,9 @@ Guest Visitor London 45 mins`;
               <div className="flex items-center justify-between text-[11px] text-gray-400 pt-1">
                 <span>
                   {whatsappPastedText ? (
-                    <strong className="text-emerald-600">{whatsappPastedText.split('\n').filter(l => l.trim()).length} lines pasted</strong>
+                    <strong className="text-emerald-600">{whatsappPastedText.split('\n').filter(l => l.trim()).length} lines ready</strong>
                   ) : (
-                    'Copy attendance list from WhatsApp group and paste here'
+                    'Upload WhatsApp TXT/CSV export or paste names here'
                   )}
                 </span>
                 <span className="text-[10px] bg-emerald-50 text-emerald-800 px-2 py-0.5 rounded font-bold">WhatsApp Source</span>
@@ -1612,7 +1861,7 @@ Guest Visitor London 45 mins`;
                 <span>Ready to Mark Online Prayer Attendance?</span>
               </h4>
               <p className="text-gray-300 text-xs sm:text-sm font-medium max-w-xl">
-                The auto-marker will parse pasted names, match registered members across Zoom & WhatsApp, mark them as <strong>Present</strong>, list all <strong>Absent</strong> members, and open the 1-click Manual Correction Station.
+                The auto-marker will parse uploaded or pasted names, match registered members across Zoom & WhatsApp, mark them as <strong>Present</strong>, list all <strong>Absent</strong> members, and open the 1-click Manual Correction Station.
               </p>
             </div>
 
@@ -1630,7 +1879,7 @@ Guest Visitor London 45 mins`;
               ) : (
                 <>
                   <CheckCircle2 size={18} />
-                  <span>Mark Attendance From Pasted Records</span>
+                  <span>Mark Attendance From Records</span>
                 </>
               )}
             </button>

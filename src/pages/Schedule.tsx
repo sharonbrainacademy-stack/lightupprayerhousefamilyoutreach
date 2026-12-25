@@ -144,7 +144,7 @@ export default function Schedule() {
             <ZoomAttendanceCard />
           </div>
 
-          {/* Right: Timezone Converter & Calendar */}
+          {/* Right: Timezone Converter & Weekly Theme */}
           <div className="lg:col-span-2 space-y-12">
             <div>
               <div className="flex items-center space-x-3 mb-8">
@@ -213,101 +213,6 @@ export default function Schedule() {
                 </div>
               </div>
             )}
-
-            <div>
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
-                <div className="flex items-center space-x-3">
-                  <CalendarIcon className="w-8 h-8 text-[#F26522]" />
-                  <div>
-                    <h2 className="text-3xl font-black text-[#1A1F3C]">Ministry Calendar</h2>
-                    <p className="text-xs font-bold text-[#F26522] uppercase tracking-wider">Live Prayer Sessions: Monday to Friday (5:00 AM WAT)</p>
-                  </div>
-                </div>
-              </div>
-
-              {/* Calendar Legend Bar */}
-              <div className="bg-white p-4 rounded-2xl border border-gray-100 shadow-sm mb-4 flex flex-wrap items-center justify-between gap-3 text-xs font-bold">
-                <div className="flex items-center space-x-2">
-                  <span className="w-3 h-3 rounded-full bg-emerald-500"></span>
-                  <span className="text-[#1A1F3C]"><strong>Monday – Friday:</strong> 5:00 AM WAT Live Prayer</span>
-                </div>
-                <div className="flex items-center space-x-2">
-                  <span className="w-3 h-3 rounded-full bg-[#F26522]"></span>
-                  <span className="text-[#1A1F3C]"><strong>Special Revival Programs:</strong> Intensive Weeks</span>
-                </div>
-                <div className="flex items-center space-x-2">
-                  <span className="w-3 h-3 rounded-full bg-gray-300"></span>
-                  <span className="text-gray-500"><strong>Sat & Sun:</strong> Weekend Fellowship</span>
-                </div>
-              </div>
-              
-              <div className="bg-white rounded-3xl shadow-xl overflow-hidden border border-gray-100">
-                <div className="grid grid-cols-7 border-b border-gray-100 bg-gray-50">
-                  {[
-                    { label: 'Sun', isWeekday: false },
-                    { label: 'Mon', isWeekday: true },
-                    { label: 'Tue', isWeekday: true },
-                    { label: 'Wed', isWeekday: true },
-                    { label: 'Thu', isWeekday: true },
-                    { label: 'Fri', isWeekday: true },
-                    { label: 'Sat', isWeekday: false },
-                  ].map((day, idx) => (
-                    <div 
-                      key={idx} 
-                      className={`py-3 text-center text-[11px] font-black uppercase tracking-widest border-r border-gray-100 last:border-0 ${
-                        day.isWeekday ? "text-[#F26522] bg-amber-500/5" : "text-gray-400"
-                      }`}
-                    >
-                      {day.label}
-                    </div>
-                  ))}
-                </div>
-                <div className="grid grid-cols-7 min-h-[420px]">
-                  {Array.from({ length: 35 }).map((_, i) => {
-                    const colIndex = i % 7;
-                    const isMonToFri = colIndex >= 1 && colIndex <= 5;
-                    const dayNum = i + 1;
-
-                    return (
-                      <div 
-                        key={i} 
-                        className={`border-r border-b border-gray-100 p-2.5 group transition-colors relative flex flex-col justify-between ${
-                          isMonToFri ? "bg-amber-500/5 hover:bg-amber-500/10" : "bg-gray-50/40 hover:bg-gray-100/50"
-                        }`}
-                      >
-                        <div className="flex justify-between items-center">
-                          <span className={`text-xs font-black ${isMonToFri ? "text-[#1A1F3C]" : "text-gray-400"}`}>
-                            {dayNum}
-                          </span>
-                          {isMonToFri && (
-                            <span className="text-[9px] font-extrabold text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded-full">
-                              PRAYER
-                            </span>
-                          )}
-                        </div>
-
-                        {i >= 26 && i <= 30 && (
-                          <div className="my-1 bg-[#F26522] text-white text-[8px] font-black p-1 rounded-md uppercase tracking-tighter shadow-sm">
-                            🔥 Assignment Program
-                          </div>
-                        )}
-
-                        {isMonToFri ? (
-                          <div className="mt-1 bg-emerald-600/10 border border-emerald-500/20 text-emerald-800 text-[8px] font-black p-1 rounded-md uppercase tracking-tighter flex items-center space-x-1">
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 shrink-0"></span>
-                            <span className="truncate">5:00 AM Prayer</span>
-                          </div>
-                        ) : (
-                          <div className="mt-1 text-gray-400 text-[8px] font-bold uppercase tracking-tighter italic">
-                            Weekend
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
           </div>
         </div>
       </section>

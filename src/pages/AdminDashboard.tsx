@@ -15,13 +15,13 @@ import {
   Smartphone, Wifi, Send, Zap, Image as ImageIcon, Upload, Palette, Sparkles,
   UserPlus, FileSpreadsheet, HandHeart, Eye, EyeOff, ImagePlus,
   Key, Lock, ClipboardCheck, UserCheck, HeartHandshake, XCircle,
-  CopyX, GitMerge, Layers, AlertCircle, CheckCheck
+  CopyX, GitMerge, Layers, AlertCircle, CheckCheck, Database
 } from 'lucide-react';
-import { collection, onSnapshot, doc, updateDoc, setDoc, addDoc, deleteDoc, serverTimestamp, getDocs, writeBatch, arrayUnion, arrayRemove, increment } from 'firebase/firestore';
+import { collection, onSnapshot, doc, updateDoc, setDoc, addDoc, deleteDoc, serverTimestamp, getDocs, writeBatch, arrayUnion, arrayRemove, increment, query, where } from 'firebase/firestore';
 import { useAuth, SUPER_ADMIN_EMAILS } from '../lib/auth';
 import { useSiteBranding, updateSiteBranding } from '../lib/settings';
 import { db } from '../lib/firebase';
-import { getTodayDateString } from '../lib/attendance';
+import { getTodayDateString, getProfileAttendanceForDate, isAttendeeMatchingMember, findMemberForGuestLog } from '../lib/attendance';
 import { UserProfile, WeeklyTheme, ProgramItem } from '../types';
 import { cn } from '../lib/utils';
 import { handleFirestoreError, OperationType } from '../lib/firestore-errors';
@@ -43,6 +43,8 @@ import ZoomAttendanceSync from '../components/ZoomAttendanceSync';
 import DailyAttendanceReport from '../components/admin/DailyAttendanceReport';
 import ManualAttendanceModal from '../components/admin/ManualAttendanceModal';
 import EditMemberModal from '../components/admin/EditMemberModal';
+import ShareRegistrationModal from '../components/admin/ShareRegistrationModal';
+import MembersBackupModal from '../components/admin/MembersBackupModal';
 import FlyerModal, { FlyerModalData } from '../components/FlyerModal';
 import AdminOutreachTab from '../components/admin/AdminOutreachTab';
 import AdminStaffManagementTab from '../components/admin/AdminStaffManagementTab';
@@ -165,20 +167,19 @@ export default function AdminDashboard() {
   const [guestRecords, setGuestRecords] = useState<GuestAttendanceRecord[]>([]);
   const [loadingGuests, setLoadingGuests] = useState(true);
   const [guestSearchQuery, setGuestSearchQuery] = useState('');
-  const [guestStatusFilter, setGuestStatusFilter] = useState<'all' | 'active' | 'completed'>('all');
   const [guestDateFilter, setGuestDateFilter] = useState<'all' | 'today' | 'year'>('all');
   const [themes, setThemes] = useState<WeeklyTheme[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState<string>('all');
   const [communityFilter, setCommunityFilter] = useState<string>('all');
   const [activatingAdmin, setActivatingAdmin] = useState(false);
-  const [showLiveRosterModal, setShowLiveRosterModal] = useState(false);
   const [showEstherGroupModal, setShowEstherGroupModal] = useState(false);
   const [showJoyfulGroupModal, setShowJoyfulGroupModal] = useState(false);
   const [showManualAttendanceModal, setShowManualAttendanceModal] = useState(false);
   const [manualAttendanceSelectedMember, setManualAttendanceSelectedMember] = useState<UserProfile | null>(null);
   const [editingMember, setEditingMember] = useState<UserProfile | null>(null);
-  const [liveTick, setLiveTick] = useState(Date.now());
+  const [showShareRegModal, setShowShareRegModal] = useState(false);
+  const [showBackupModal, setShowBackupModal] = useState(false);
   const [memberFeedback, setMemberFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [selectedMemberUids, setSelectedMemberUids] = useState<string[]>([]);
   const [togglingMemberUid, setTogglingMemberUid] = useState<string | null>(null);
@@ -273,14 +274,6 @@ export default function AdminDashboard() {
       setActiveTab('members');
     }
   }, [isSuperAdmin, activeTab]);
-
-  // Real-time tick every 5 seconds so live Zoom counts and presence badges refresh automatically
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setLiveTick(Date.now());
-    }, 5000);
-    return () => clearInterval(timer);
-  }, []);
 
   // Theme Form State
   const [showThemeModal, setShowThemeModal] = useState(false);
@@ -478,6 +471,9 @@ export default function AdminDashboard() {
       esther_benin: DEFAULT_WHATSAPP_GROUPS.esther_benin.url,
       king_david_lagos: DEFAULT_WHATSAPP_GROUPS.king_david_lagos.url,
       joyful_abuja: DEFAULT_WHATSAPP_GROUPS.joyful_abuja.url,
+      peace_abuja_2: DEFAULT_WHATSAPP_GROUPS.peace_abuja_2.url,
+      praise_abuja_3: DEFAULT_WHATSAPP_GROUPS.praise_abuja_3.url,
+      mercy_abuja_4: DEFAULT_WHATSAPP_GROUPS.mercy_abuja_4.url,
       grace_asaba: DEFAULT_WHATSAPP_GROUPS.grace_asaba.url,
       global: DEFAULT_WHATSAPP_GROUPS.global.url
     },
@@ -487,6 +483,9 @@ export default function AdminDashboard() {
   const [whatsappEstherBeninUrl, setWhatsappEstherBeninUrl] = useState('');
   const [whatsappKingDavidLagosUrl, setWhatsappKingDavidLagosUrl] = useState('');
   const [whatsappJoyfulAbujaUrl, setWhatsappJoyfulAbujaUrl] = useState('');
+  const [whatsappPeaceAbuja2Url, setWhatsappPeaceAbuja2Url] = useState('');
+  const [whatsappPraiseAbuja3Url, setWhatsappPraiseAbuja3Url] = useState('');
+  const [whatsappMercyAbuja4Url, setWhatsappMercyAbuja4Url] = useState('');
   const [whatsappGraceAsabaUrl, setWhatsappGraceAsabaUrl] = useState('');
   const [whatsappGlobalUrl, setWhatsappGlobalUrl] = useState('');
   const [savingWhatsappConfig, setSavingWhatsappConfig] = useState(false);
@@ -558,6 +557,9 @@ export default function AdminDashboard() {
       setWhatsappEstherBeninUrl(cfg.regionalGroups?.esther_benin || cfg.regionalGroups?.west_africa || DEFAULT_WHATSAPP_GROUPS.esther_benin.url);
       setWhatsappKingDavidLagosUrl(cfg.regionalGroups?.king_david_lagos || DEFAULT_WHATSAPP_GROUPS.king_david_lagos.url);
       setWhatsappJoyfulAbujaUrl(cfg.regionalGroups?.joyful_abuja || DEFAULT_WHATSAPP_GROUPS.joyful_abuja.url);
+      setWhatsappPeaceAbuja2Url(cfg.regionalGroups?.peace_abuja_2 || DEFAULT_WHATSAPP_GROUPS.peace_abuja_2.url);
+      setWhatsappPraiseAbuja3Url(cfg.regionalGroups?.praise_abuja_3 || DEFAULT_WHATSAPP_GROUPS.praise_abuja_3.url);
+      setWhatsappMercyAbuja4Url(cfg.regionalGroups?.mercy_abuja_4 || DEFAULT_WHATSAPP_GROUPS.mercy_abuja_4.url);
       setWhatsappGraceAsabaUrl(cfg.regionalGroups?.grace_asaba || cfg.regionalGroups?.europe_uk || DEFAULT_WHATSAPP_GROUPS.grace_asaba.url);
       setWhatsappGlobalUrl(cfg.regionalGroups?.global || DEFAULT_WHATSAPP_GROUPS.global.url);
     });
@@ -578,6 +580,9 @@ export default function AdminDashboard() {
           esther_benin: whatsappEstherBeninUrl,
           king_david_lagos: whatsappKingDavidLagosUrl,
           joyful_abuja: whatsappJoyfulAbujaUrl,
+          peace_abuja_2: whatsappPeaceAbuja2Url,
+          praise_abuja_3: whatsappPraiseAbuja3Url,
+          mercy_abuja_4: whatsappMercyAbuja4Url,
           grace_asaba: whatsappGraceAsabaUrl,
           global: whatsappGlobalUrl
         }
@@ -1877,37 +1882,6 @@ export default function AdminDashboard() {
     }
   };
 
-  // Real-time live presence helpers (Heartbeat valid if within last 90 seconds)
-  const isGuestInZoomNow = (g: GuestAttendanceRecord) => {
-    if (!g.lastActiveAt) return false;
-    const lastActiveMs = g.lastActiveAt?.seconds
-      ? g.lastActiveAt.seconds * 1000
-      : (g.lastActiveAt?.toMillis ? g.lastActiveAt.toMillis() : 0);
-    if (!lastActiveMs) return false;
-    const isRecent = (Date.now() - lastActiveMs) <= 90 * 1000;
-    const isActiveStatus = g.status === 'active' || g.isZoomActive === true;
-    return isRecent && isActiveStatus;
-  };
-
-  const isMemberInZoomNow = (m: UserProfile) => {
-    if (!m.isZoomActive) return false;
-    const activeObj = m.lastZoomActiveAt || m.lastActiveAt;
-    if (!activeObj) return false;
-    const lastActiveMs = activeObj?.seconds
-      ? activeObj.seconds * 1000
-      : (activeObj?.toMillis ? activeObj.toMillis() : 0);
-    if (!lastActiveMs) return false;
-    const isRecent = (Date.now() - lastActiveMs) <= 90 * 1000;
-    return isRecent && Boolean(m.isZoomActive);
-  };
-
-  // Live real-time participant groupings (hide super admin from other admins)
-  const liveGuestsList = guestRecords.filter(isGuestInZoomNow);
-  const liveMembersList = members
-    .filter(isMemberInZoomNow)
-    .filter(m => isSuperAdmin || !isUserSuperAdmin(m));
-  const totalLiveInZoomCount = liveGuestsList.length + liveMembersList.length;
-
   // Master Protected Account Check: Protects the primary master super admin account from deletion
   const isAccountProtected = (m: UserProfile) => {
     if (m.uid === 'admin-master-brainstormacademybsa_gmail_com') return true;
@@ -2253,6 +2227,8 @@ export default function AdminDashboard() {
     const memberCommunity = getMemberWhatsAppCommunity(m);
     const matchesSearch = 
       (m.displayName || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (m.zoomName || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (m.whatsappName || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
       (m.email || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
       (m.country || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
       (m.phone || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -2261,9 +2237,7 @@ export default function AdminDashboard() {
       memberCommunity.toLowerCase().includes(searchQuery.toLowerCase());
     
     let matchesRole = true;
-    if (roleFilter === 'live') {
-      matchesRole = isMemberInZoomNow(m);
-    } else if (roleFilter === 'duplicates') {
+    if (roleFilter === 'duplicates') {
       matchesRole = allDuplicateMemberUids.includes(m.uid);
     } else if (roleFilter === 'duplicate_phones') {
       matchesRole = allDuplicatePhoneMemberUids.includes(m.uid);
@@ -2303,27 +2277,55 @@ export default function AdminDashboard() {
     return Array.from(set);
   }, [members]);
 
-  // Export CSV function: Exact report of member attendance (Present first A-Z, Absent next A-Z)
-  const handleExportCSV = () => {
+  // Export CSV function: Exact report of member attendance matching Daily Attendance Report
+  // (respects today's manual/reversed_absent logs, ignores stale todayMinutes, includes unregistered guests last)
+  const handleExportCSV = async () => {
     if (filteredMembers.length === 0) return;
     const todayStr = getTodayDateString();
 
-    // Check attendance status for each member
+    let todayLogs: any[] = [];
+    try {
+      const snap = await getDocs(query(collection(db, 'zoom_participant_logs'), where('date', '==', todayStr)));
+      todayLogs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    } catch (err) {
+      console.warn('Could not load today participant logs for CSV export:', err);
+    }
+
+    // Check attendance status for each member (prioritizes today's participant logs, ignores stale todayMinutes)
     const mapped = filteredMembers.map(m => {
-      const isPres = Boolean(
-        (Array.isArray(m.attendanceDaysList) && m.attendanceDaysList.includes(todayStr)) ||
-        (m.dailyMinutes?.[todayStr] || 0) > 0 ||
-        (m.todayMinutes || 0) > 0 ||
-        m.lastAttendedDate === todayStr
+      const memberLog = todayLogs.find(l =>
+        (l.memberUid && l.memberUid === m.uid) ||
+        (l.email && m.email && l.email.toLowerCase().trim() === m.email.toLowerCase().trim()) ||
+        isAttendeeMatchingMember(l.name || '', l.email, l.phone, m)
       );
+
+      let isPres = false;
+      let todayMins = 0;
+
+      if (memberLog) {
+        if (memberLog.status === 'reversed_absent') {
+          isPres = false;
+          todayMins = 0;
+        } else {
+          isPres = true;
+          todayMins = Number(memberLog.durationMinutes) || 60;
+        }
+      } else {
+        const base = getProfileAttendanceForDate(m, todayStr, todayStr);
+        isPres = base.isPresent;
+        todayMins = base.minutes;
+      }
+
       return {
         member: m,
+        isGuest: false,
         isPresent: isPres,
-        displayName: (m.displayName || '').trim() || m.email || 'Member',
+        displayName: (m.zoomName || m.displayName || '').trim() || m.email || 'Member',
+        whatsappName: (m.whatsappName || '').trim(),
         community: getMemberWhatsAppCommunity(m),
         phone: m.phone || m.whatsappGroup || '',
         email: m.email || '',
-        todayMinutes: isPres ? (m.dailyMinutes?.[todayStr] || m.todayMinutes || 60) : 0,
+        todayMinutes: isPres ? todayMins : 0,
         daysAttended: m.attendanceCount || m.attendanceDaysList?.length || 0,
         totalMinutes: m.totalMinutes || 0
       };
@@ -2357,15 +2359,39 @@ export default function AdminDashboard() {
       sortedUnified.push(...entry.present, ...entry.absent);
     });
 
-    const presentMembersCount = mapped.filter(r => r.isPresent).length;
-    const absentMembersCount = mapped.filter(r => !r.isPresent).length;
-    const totalCount = sortedUnified.length;
-    const rate = totalCount > 0 ? Math.round((presentMembersCount / totalCount) * 100) : 0;
+    // Append unregistered attendees last (A-Z), excluding anyone matched to a registered group member
+    const guestRows = todayLogs
+      .filter(l => {
+        if (l.isMember || l.memberUid || l.status === 'reversed_absent') return false;
+        return !findMemberForGuestLog({ name: l.name, email: l.email, phone: l.phone }, members);
+      })
+      .map(g => ({
+        member: null as any,
+        isGuest: true,
+        isPresent: true,
+        displayName: String(g.name || 'Anonymous Visitor').trim(),
+        whatsappName: '',
+        community: g.whatsappCommunity || 'Unregistered Attendee',
+        phone: String(g.phone || ''),
+        email: String(g.email || ''),
+        todayMinutes: Number(g.durationMinutes) || 60,
+        daysAttended: 0,
+        totalMinutes: 0
+      }))
+      .sort((a, b) => a.displayName.localeCompare(b.displayName, undefined, { sensitivity: 'base' }));
+
+    const allRows = [...sortedUnified, ...guestRows];
+
+    const presentCount = allRows.filter(r => r.isPresent).length;
+    const absentCount = allRows.filter(r => !r.isPresent).length;
+    const totalCount = allRows.length;
+    const rate = totalCount > 0 ? Math.round((presentCount / totalCount) * 100) : 0;
 
     const headers = [
       'S/N',
       'Today Attendance Status',
-      'Member Name',
+      'Zoom Name',
+      'WhatsApp Name',
       'WhatsApp Community',
       'Phone Number',
       'Email',
@@ -2376,10 +2402,11 @@ export default function AdminDashboard() {
     ];
 
     let sn = 1;
-    const rows = sortedUnified.map(r => [
+    const rows = allRows.map(r => [
       `"${sn++}"`,
-      `"${r.isPresent ? 'PRESENT' : 'ABSENT'}"`,
+      `"${r.isGuest ? 'UNREGISTERED ATTENDEE' : (r.isPresent ? 'PRESENT' : 'ABSENT')}"`,
       `"${r.displayName.replace(/"/g, '""')}"`,
+      `"${r.whatsappName.replace(/"/g, '""')}"`,
       `"${r.community.replace(/"/g, '""')}"`,
       `"${r.phone.replace(/"/g, '""')}"`,
       `"${r.email.replace(/"/g, '""')}"`,
@@ -2392,7 +2419,8 @@ export default function AdminDashboard() {
     const csvContent = '\uFEFF' + [
       `"LIGHT UP PRAYER HOUSE — MEMBERS DAILY ATTENDANCE REPORT"`,
       `"Report Date: ${todayStr}"`,
-      `"Summary: ${presentMembersCount} Present, ${absentMembersCount} Absent (${rate}% Attendance Rate)"`,
+      `"Summary: ${presentCount} Present, ${absentCount} Absent (${rate}% Attendance Rate)"`,
+      `"Hierarchy: Group by Group (Present A-Z, Absent A-Z), lastly Unregistered Attendees"`,
       '',
       headers.join(','),
       ...rows.map(r => r.join(','))
@@ -2591,6 +2619,8 @@ export default function AdminDashboard() {
 
       // Fill missing fields on primary if duplicate had them
       if (!primaryMember.phone && duplicateMember.phone) updates.phone = duplicateMember.phone;
+      if (!primaryMember.zoomName && duplicateMember.zoomName) updates.zoomName = duplicateMember.zoomName;
+      if (!primaryMember.whatsappName && duplicateMember.whatsappName) updates.whatsappName = duplicateMember.whatsappName;
       if (!primaryMember.country && duplicateMember.country) updates.country = duplicateMember.country;
       if ((!primaryMember.whatsappCommunity || primaryMember.whatsappCommunity === 'Unassigned') && duplicateMember.whatsappCommunity) {
         updates.whatsappCommunity = duplicateMember.whatsappCommunity;
@@ -2663,13 +2693,42 @@ export default function AdminDashboard() {
   };
 
   // Guest record helpers
+  const [showDeleteAllGuestRecordsModal, setShowDeleteAllGuestRecordsModal] = useState(false);
+  const [isDeletingAllGuestRecords, setIsDeletingAllGuestRecords] = useState(false);
+  const [guestDeleteFeedback, setGuestDeleteFeedback] = useState<string | null>(null);
+
   const handleDeleteGuestRecord = async (id: string) => {
-    if (!confirm('Are you sure you want to delete this guest attendance record?')) return;
     try {
       await deleteDoc(doc(db, 'guest_attendance', id));
     } catch (err) {
       console.error('Error deleting guest record:', err);
       handleFirestoreError(err, OperationType.DELETE, `guest_attendance/${id}`);
+    }
+  };
+
+  const handleDeleteAllGuestRecords = async () => {
+    setIsDeletingAllGuestRecords(true);
+    setGuestDeleteFeedback(null);
+    try {
+      const snap = await getDocs(collection(db, 'guest_attendance'));
+      const docs = snap.docs;
+      const CHUNK_SIZE = 400;
+      for (let i = 0; i < docs.length; i += CHUNK_SIZE) {
+        const chunk = docs.slice(i, i + CHUNK_SIZE);
+        const batch = writeBatch(db);
+        chunk.forEach(d => batch.delete(d.ref));
+        await batch.commit();
+      }
+      setShowDeleteAllGuestRecordsModal(false);
+      setGuestDeleteFeedback(`Deleted all ${docs.length} guest attendance record${docs.length === 1 ? '' : 's'}.`);
+      setTimeout(() => setGuestDeleteFeedback(null), 6000);
+    } catch (err: any) {
+      console.error('Error deleting all guest records:', err);
+      handleFirestoreError(err, OperationType.DELETE, 'guest_attendance');
+      setGuestDeleteFeedback(`Failed to delete guest records: ${err?.message || 'Database error'}`);
+      setTimeout(() => setGuestDeleteFeedback(null), 6000);
+    } finally {
+      setIsDeletingAllGuestRecords(false);
     }
   };
 
@@ -2685,13 +2744,6 @@ export default function AdminDashboard() {
       (g.deviceInfo || '').toLowerCase().includes(query) ||
       (g.dateStr || '').toLowerCase().includes(query);
     
-    let matchesStatus = true;
-    if (guestStatusFilter === 'active') {
-      matchesStatus = isGuestInZoomNow(g);
-    } else if (guestStatusFilter === 'completed') {
-      matchesStatus = !isGuestInZoomNow(g);
-    }
-
     let matchesDate = true;
     if (guestDateFilter === 'today') {
       matchesDate = g.dateStr === todayDateStr || g.lastDateStr === todayDateStr;
@@ -2699,11 +2751,10 @@ export default function AdminDashboard() {
       matchesDate = (g.dateStr || g.lastDateStr || '').startsWith(currentYearStr);
     }
 
-    return matchesSearch && matchesStatus && matchesDate;
+    return matchesSearch && matchesDate;
   });
 
   const totalGuestMinutes = guestRecords.reduce((acc, g) => acc + (g.totalMinutes || Math.floor((g.totalSeconds || 0) / 60)), 0);
-  const totalActiveGuestsNow = liveGuestsList.length;
   const totalUniqueGuestDevices = new Set(guestRecords.map(g => g.guestId)).size;
 
   const handleExportGuestCSV = () => {
@@ -3162,15 +3213,6 @@ export default function AdminDashboard() {
                   </button>
 
                   <button
-                    onClick={() => setShowLiveRosterModal(true)}
-                    className="flex items-center justify-center space-x-2 px-4 py-3 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl font-black uppercase tracking-wider text-xs shadow-md shadow-emerald-700/30 transition-all cursor-pointer border border-emerald-600"
-                    title="View live roster of participants praying in Zoom right now"
-                  >
-                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-                    <span>Live Zoom ({totalLiveInZoomCount})</span>
-                  </button>
-
-                  <button
                     onClick={() => setShowEstherGroupModal(true)}
                     className="flex items-center justify-center space-x-2 px-4 py-3 bg-gradient-to-r from-purple-800 to-indigo-900 hover:from-purple-900 hover:to-indigo-950 text-white rounded-xl font-black uppercase tracking-wider text-xs shadow-md shadow-purple-900/30 transition-all cursor-pointer border border-purple-400/40"
                     title="View & manage 122 registered Esther Group members"
@@ -3182,10 +3224,10 @@ export default function AdminDashboard() {
                   <button
                     onClick={() => setShowJoyfulGroupModal(true)}
                     className="flex items-center justify-center space-x-2 px-4 py-3 bg-gradient-to-r from-amber-600 to-amber-700 hover:from-amber-700 hover:to-amber-800 text-white rounded-xl font-black uppercase tracking-wider text-xs shadow-md shadow-amber-700/30 transition-all cursor-pointer border border-amber-400/40"
-                    title={`View & manage ${JOYFUL_GROUP_MEMBERS.length} Joyful Group (Abuja) members`}
+                    title={`View & manage ${JOYFUL_GROUP_MEMBERS.length} Joyful Group (Abuja 1) members`}
                   >
                     <Users size={16} className="text-amber-200" />
-                    <span>Joyful Group ({JOYFUL_GROUP_MEMBERS.length})</span>
+                    <span>Joyful Group (Abuja 1) ({JOYFUL_GROUP_MEMBERS.length})</span>
                   </button>
 
                   <button
@@ -3195,6 +3237,26 @@ export default function AdminDashboard() {
                   >
                     <CheckCircle2 size={16} className="text-[#F26522]" />
                     <span>Daily Attendance (Zoom & WA)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowShareRegModal(true)}
+                    className="flex items-center justify-center space-x-2 px-4 py-3 bg-gradient-to-r from-[#25D366] to-emerald-600 hover:from-[#1fb857] hover:to-emerald-700 text-white rounded-xl font-black uppercase tracking-wider text-xs shadow-md shadow-emerald-600/25 transition-all cursor-pointer border border-emerald-400/50"
+                    title="Share the member registration form via WhatsApp or copy link"
+                  >
+                    <Share2 size={16} />
+                    <span>Share Reg Form</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowBackupModal(true)}
+                    className="flex items-center justify-center space-x-2 px-4 py-3 bg-[#1A1F3C] hover:bg-[#282E5C] text-white rounded-xl font-black uppercase tracking-wider text-xs shadow-md shadow-[#1A1F3C]/20 transition-all cursor-pointer border border-gray-700"
+                    title="Download full JSON/CSV backup or restore members from a saved backup file"
+                  >
+                    <Database size={16} className="text-amber-300" />
+                    <span>Backup & Restore</span>
                   </button>
 
                   <button 
@@ -3210,21 +3272,13 @@ export default function AdminDashboard() {
               </div>
 
               {/* Attendance Community Metrics */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-6">
                 <div className="bg-white p-6 rounded-3xl border border-gray-100 shadow-sm space-y-1">
                   <div className="flex justify-between items-center text-gray-400">
                     <p className="text-[10px] font-black uppercase tracking-widest">Total Members</p>
                     <Users size={18} className="text-[#F26522]" />
                   </div>
                   <p className="text-3xl font-black text-[#1A1F3C]">{members.length}</p>
-                </div>
-
-                <div className="bg-white p-6 rounded-3xl border border-gray-100 shadow-sm space-y-1">
-                  <div className="flex justify-between items-center text-gray-400">
-                    <p className="text-[10px] font-black uppercase tracking-widest">Members Live in Zoom</p>
-                    <Flame size={18} className="text-emerald-500 animate-pulse" />
-                  </div>
-                  <p className="text-3xl font-black text-emerald-600">{liveMembersList.length} <span className="text-xs font-bold text-gray-400">Active</span></p>
                 </div>
 
                 <div className="bg-white p-6 rounded-3xl border border-gray-100 shadow-sm space-y-1">
@@ -3456,16 +3510,6 @@ export default function AdminDashboard() {
                   >
                     All ({members.length})
                   </button>
-                  <button
-                    onClick={() => setRoleFilter('live')}
-                    className={cn(
-                      "px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center space-x-1.5",
-                      roleFilter === 'live' ? "bg-emerald-600 text-white" : "bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200"
-                    )}
-                  >
-                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-                    <span>Live in Zoom ({liveMembersList.length})</span>
-                  </button>
                   {duplicateMemberClusters.length > 0 && (
                     <div className="flex items-center gap-1.5">
                       <button
@@ -3511,7 +3555,7 @@ export default function AdminDashboard() {
                     <option value="unassigned">Unassigned Community</option>
                   </select>
                   <select 
-                    value={roleFilter === 'live' ? 'live' : roleFilter}
+                    value={roleFilter}
                     onChange={(e) => setRoleFilter(e.target.value)}
                     className="px-4 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold text-[#1A1F3C] outline-none cursor-pointer"
                   >
@@ -3554,7 +3598,6 @@ export default function AdminDashboard() {
                           </th>
                           <th className="p-5">Member</th>
                           <th className="p-5">WhatsApp Community</th>
-                          <th className="p-5">Live Presence</th>
                           <th className="p-5">Role</th>
                           <th className="p-5">Days Attended</th>
                           <th className="p-5">Minutes Today</th>
@@ -3568,12 +3611,10 @@ export default function AdminDashboard() {
                         {filteredMembers.map((m) => {
                           const todayDateStr = getTodayDateString();
                           const daysCount = m.attendanceCount || (m.attendanceDaysList?.length || 0);
-                          const todayMins = (m.dailyMinutes && m.dailyMinutes[todayDateStr] !== undefined)
-                            ? m.dailyMinutes[todayDateStr]
-                            : (m.lastAttendedDate === todayDateStr ? (m.todayMinutes || 0) : (m.todayMinutes || 0));
+                          const todayAttendance = getProfileAttendanceForDate(m, todayDateStr, todayDateStr);
+                          const todayMins = todayAttendance.minutes;
                           const yearMins = m.thisYearMinutes || m.thisWeekMinutes || 0;
                           const totalMins = m.totalMinutes || 0;
-                          const isLiveNow = isMemberInZoomNow(m);
                           const memberCommunity = getMemberWhatsAppCommunity(m);
                           const isProtected = isAccountProtected(m);
                           const isSelf = user?.uid === m.uid;
@@ -3581,13 +3622,10 @@ export default function AdminDashboard() {
                           const duplicateInfo = duplicateMemberClusterMap.get(m.uid);
                           const isRedundantDuplicate = Boolean(duplicateInfo && !duplicateInfo.isPrimary);
                           const canDelete = !isProtected && !isSelf && (isSuperAdmin || m.role === 'member');
-                          const isPresentToday = Boolean(
-                            (Array.isArray(m.attendanceDaysList) && m.attendanceDaysList.includes(todayDateStr)) ||
-                            (m.lastAttendedDate === todayDateStr && (todayMins > 0 || (m.todayMinutes || 0) > 0))
-                          );
+                          const isPresentToday = todayAttendance.isPresent;
 
                           return (
-                            <tr key={m.uid} className={cn("transition-colors", isSelected ? "bg-orange-50/40" : (isRedundantDuplicate ? "bg-amber-50/50 hover:bg-amber-100/50" : (isLiveNow ? "bg-emerald-50/40 hover:bg-emerald-50/70" : "hover:bg-gray-50/50")))}>
+                            <tr key={m.uid} className={cn("transition-colors", isSelected ? "bg-orange-50/40" : (isRedundantDuplicate ? "bg-amber-50/50 hover:bg-amber-100/50" : "hover:bg-gray-50/50"))}>
                               <td className="p-4 text-center">
                                 <input 
                                   type="checkbox"
@@ -3604,13 +3642,13 @@ export default function AdminDashboard() {
                                 <div className="flex items-center space-x-3">
                                   <div className={cn(
                                     "w-10 h-10 rounded-full font-black flex items-center justify-center text-xs uppercase shrink-0",
-                                    isLiveNow ? "bg-emerald-600 text-white ring-2 ring-emerald-400 animate-pulse" : (isRedundantDuplicate ? "bg-amber-600 text-white" : "bg-[#1A1F3C] text-white")
+                                    isRedundantDuplicate ? "bg-amber-600 text-white" : "bg-[#1A1F3C] text-white"
                                   )}>
                                     {(m.displayName || m.email || 'M').charAt(0)}
                                   </div>
                                   <div>
                                     <div className="flex items-center space-x-2">
-                                      <p className="font-black text-[#1A1F3C]">{m.displayName || 'Member'}</p>
+                                      <p className="font-black text-[#1A1F3C]">{m.zoomName || m.displayName || 'Member'}</p>
                                       {isProtected && (
                                         <span className="px-1.5 py-0.5 bg-amber-100 text-amber-800 text-[9px] font-black uppercase rounded">
                                           Master
@@ -3622,7 +3660,15 @@ export default function AdminDashboard() {
                                         </span>
                                       )}
                                     </div>
-                                    <p className="text-[10px] font-mono text-gray-400">{m.email}</p>
+                                    {m.whatsappName && (
+                                      <p className="text-[11px] font-bold text-emerald-700 flex items-center gap-1 mt-0.5">
+                                        <MessageCircle size={10} className="text-[#25D366] shrink-0" />
+                                        <span>WA: {m.whatsappName}</span>
+                                      </p>
+                                    )}
+                                    {m.email && (
+                                      <p className="text-[10px] font-mono text-gray-400">{m.email}</p>
+                                    )}
                                     {duplicateInfo && (
                                       <div className="mt-1 flex flex-wrap items-center gap-1.5">
                                         {duplicateInfo.isPrimary ? (
@@ -3745,18 +3791,6 @@ export default function AdminDashboard() {
                                     </select>
                                   </div>
                                 </div>
-                              </td>
-                              <td className="p-5">
-                                {isLiveNow ? (
-                                  <span className="inline-flex items-center space-x-1.5 px-3 py-1 bg-emerald-100 text-emerald-800 text-[10px] font-black uppercase tracking-wider rounded-full ring-2 ring-emerald-400/50 animate-pulse">
-                                    <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-                                    <span>IN ZOOM NOW</span>
-                                  </span>
-                                ) : (
-                                  <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">
-                                    Offline
-                                  </span>
-                                )}
                               </td>
                               <td className="p-5">
                                 <select 
@@ -4471,13 +4505,6 @@ export default function AdminDashboard() {
                     <Upload size={15} className="text-[#F26522]" />
                     <span>Import Zoom CSV</span>
                   </button>
-                  <button
-                    onClick={() => setShowLiveRosterModal(true)}
-                    className="flex items-center justify-center space-x-2 px-5 py-3.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-black uppercase tracking-widest text-xs shadow-lg shadow-emerald-600/20 transition-all cursor-pointer"
-                  >
-                    <span className="w-2.5 h-2.5 rounded-full bg-white animate-pulse"></span>
-                    <span>Live Zoom Room ({totalLiveInZoomCount})</span>
-                  </button>
                   <button 
                     onClick={() => {
                       setLoadingGuests(true);
@@ -4497,25 +4524,40 @@ export default function AdminDashboard() {
                     <Download size={16} />
                     <span>Download Guest CSV</span>
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowDeleteAllGuestRecordsModal(true)}
+                    disabled={guestRecords.length === 0 || isDeletingAllGuestRecords}
+                    className="flex items-center justify-center space-x-2 px-5 py-3.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl font-black uppercase tracking-widest text-xs shadow-lg shadow-rose-600/20 transition-all disabled:opacity-50 cursor-pointer"
+                    title="Delete all unregistered guest attendance records"
+                  >
+                    <Trash2 size={15} />
+                    <span>Delete All Guests</span>
+                  </button>
                 </div>
               </div>
 
+              {guestDeleteFeedback && (
+                <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-3 rounded-2xl text-xs font-bold flex items-center justify-between">
+                  <span>{guestDeleteFeedback}</span>
+                  <button
+                    type="button"
+                    onClick={() => setGuestDeleteFeedback(null)}
+                    className="text-emerald-700 hover:text-emerald-900 cursor-pointer"
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+              )}
+
               {/* Attendance Community Metrics */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-6">
                 <div className="bg-white p-6 rounded-3xl border border-gray-100 shadow-sm space-y-1">
                   <div className="flex justify-between items-center text-gray-400">
                     <p className="text-[10px] font-black uppercase tracking-widest">Recognized Visitors</p>
                     <Video size={18} className="text-[#F26522]" />
                   </div>
                   <p className="text-3xl font-black text-[#1A1F3C]">{guestRecords.length}</p>
-                </div>
-
-                <div className="bg-white p-6 rounded-3xl border border-gray-100 shadow-sm space-y-1">
-                  <div className="flex justify-between items-center text-gray-400">
-                    <p className="text-[10px] font-black uppercase tracking-widest">Visitors Live in Zoom</p>
-                    <Flame size={18} className="text-emerald-500 animate-pulse" />
-                  </div>
-                  <p className="text-3xl font-black text-emerald-600">{liveGuestsList.length} <span className="text-xs font-bold text-gray-400">Active</span></p>
                 </div>
 
                 <div className="bg-white p-6 rounded-3xl border border-gray-100 shadow-sm space-y-1">
@@ -4549,25 +4591,6 @@ export default function AdminDashboard() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
-                  <button
-                    onClick={() => setGuestStatusFilter('all')}
-                    className={cn(
-                      "px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer",
-                      guestStatusFilter === 'all' ? "bg-[#1A1F3C] text-white" : "bg-gray-100 text-gray-600 hover:bg-gray-200"
-                    )}
-                  >
-                    All Visitors ({guestRecords.length})
-                  </button>
-                  <button
-                    onClick={() => setGuestStatusFilter('active')}
-                    className={cn(
-                      "px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center space-x-1.5",
-                      guestStatusFilter === 'active' ? "bg-emerald-600 text-white" : "bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200"
-                    )}
-                  >
-                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-                    <span>Live in Zoom ({liveGuestsList.length})</span>
-                  </button>
                   <div className="flex items-center space-x-2">
                     <span className="text-xs font-bold text-gray-400 uppercase tracking-widest">Time:</span>
                     <select 
@@ -4602,7 +4625,6 @@ export default function AdminDashboard() {
                       <thead>
                         <tr className="bg-gray-50/80 border-b border-gray-100 text-[10px] font-black uppercase tracking-widest text-gray-400">
                           <th className="p-5">Visitor Name & Details</th>
-                          <th className="p-5">Live Presence</th>
                           <th className="p-5">Today's Prayer Time</th>
                           <th className="p-5">Yearly Cumulative Time</th>
                           <th className="p-5">Device / Platform</th>
@@ -4616,16 +4638,12 @@ export default function AdminDashboard() {
                           const todayMins = g.todayMinutes || Math.floor(todaySecs / 60);
                           const yearlySecs = g.yearlySeconds || g.totalSeconds || 0;
                           const yearlyMins = g.yearlyMinutes || g.totalMinutes || Math.floor(yearlySecs / 60);
-                          const isLiveNow = isGuestInZoomNow(g);
 
                           return (
-                            <tr key={g.id} className={cn("transition-colors", isLiveNow ? "bg-emerald-50/40 hover:bg-emerald-50/70" : "hover:bg-gray-50/50")}>
+                            <tr key={g.id} className="transition-colors hover:bg-gray-50/50">
                               <td className="p-5 font-bold text-[#1A1F3C]">
                                 <div className="flex items-center space-x-3">
-                                  <div className={cn(
-                                    "w-10 h-10 rounded-full font-black flex items-center justify-center text-xs uppercase shrink-0 border",
-                                    isLiveNow ? "bg-emerald-600 text-white border-emerald-500 ring-2 ring-emerald-400 animate-pulse" : "bg-amber-500/10 text-amber-700 border-amber-200"
-                                  )}>
+                                  <div className="w-10 h-10 rounded-full font-black flex items-center justify-center text-xs uppercase shrink-0 border bg-amber-500/10 text-amber-700 border-amber-200">
                                     {g.guestName ? g.guestName.charAt(0).toUpperCase() : 'G'}
                                   </div>
                                   <div>
@@ -4643,19 +4661,6 @@ export default function AdminDashboard() {
                                     </div>
                                   </div>
                                 </div>
-                              </td>
-                              <td className="p-5">
-                                {isLiveNow ? (
-                                  <span className="inline-flex items-center space-x-1.5 px-3 py-1 bg-emerald-100 text-emerald-800 text-[10px] font-black uppercase tracking-wider rounded-full ring-2 ring-emerald-400/50 animate-pulse">
-                                    <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-                                    <span>IN ZOOM NOW</span>
-                                  </span>
-                                ) : (
-                                  <span className="inline-flex items-center space-x-1.5 px-3 py-1 bg-gray-100 text-gray-600 text-[10px] font-bold uppercase tracking-wider rounded-full">
-                                    <CheckCircle2 size={12} className="text-gray-400" />
-                                    <span>Offline</span>
-                                  </span>
-                                )}
                               </td>
                               <td className="p-5">
                                 {todaySecs > 0 ? (
@@ -4724,15 +4729,14 @@ export default function AdminDashboard() {
                   </p>
                 </div>
 
-                <a
-                  href={generateWhatsAppShareUrl()}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="px-5 py-3 bg-[#25D366] hover:bg-[#20bd5a] text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center space-x-2 shadow-md shrink-0"
+                <button
+                  type="button"
+                  onClick={() => setShowShareRegModal(true)}
+                  className="px-5 py-3 bg-[#25D366] hover:bg-[#20bd5a] text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center space-x-2 shadow-md shrink-0 cursor-pointer"
                 >
                   <Share2 size={16} />
-                  <span>Share App on WhatsApp</span>
-                </a>
+                  <span>Share Registration Form</span>
+                </button>
               </div>
 
               {/* Stats Cards */}
@@ -4857,7 +4861,7 @@ export default function AdminDashboard() {
                     <div className="space-y-2">
                       <label className="text-xs font-black uppercase tracking-widest text-gray-500 flex items-center space-x-2">
                         <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-                        <span>Joyful Group (Abuja) Link</span>
+                        <span>Joyful Group (Abuja 1) Link</span>
                       </label>
                       <div className="flex space-x-2">
                         <input
@@ -4869,6 +4873,81 @@ export default function AdminDashboard() {
                         />
                         <a
                           href={whatsappJoyfulAbujaUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="p-3 bg-gray-100 hover:bg-gray-200 text-gray-600 rounded-xl flex items-center justify-center"
+                          title="Test Link"
+                        >
+                          <ExternalLink size={16} />
+                        </a>
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      <label className="text-xs font-black uppercase tracking-widest text-gray-500 flex items-center space-x-2">
+                        <span className="w-2 h-2 rounded-full bg-sky-500"></span>
+                        <span>Peace Group (Abuja 2) Link</span>
+                      </label>
+                      <div className="flex space-x-2">
+                        <input
+                          type="url"
+                          placeholder="https://chat.whatsapp.com/..."
+                          value={whatsappPeaceAbuja2Url}
+                          onChange={(e) => setWhatsappPeaceAbuja2Url(e.target.value)}
+                          className="flex-1 px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl text-sm font-mono font-medium outline-none focus:ring-2 focus:ring-[#25D366]"
+                        />
+                        <a
+                          href={whatsappPeaceAbuja2Url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="p-3 bg-gray-100 hover:bg-gray-200 text-gray-600 rounded-xl flex items-center justify-center"
+                          title="Test Link"
+                        >
+                          <ExternalLink size={16} />
+                        </a>
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      <label className="text-xs font-black uppercase tracking-widest text-gray-500 flex items-center space-x-2">
+                        <span className="w-2 h-2 rounded-full bg-orange-500"></span>
+                        <span>Praise Group (Abuja 3) Link</span>
+                      </label>
+                      <div className="flex space-x-2">
+                        <input
+                          type="url"
+                          placeholder="https://chat.whatsapp.com/..."
+                          value={whatsappPraiseAbuja3Url}
+                          onChange={(e) => setWhatsappPraiseAbuja3Url(e.target.value)}
+                          className="flex-1 px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl text-sm font-mono font-medium outline-none focus:ring-2 focus:ring-[#25D366]"
+                        />
+                        <a
+                          href={whatsappPraiseAbuja3Url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="p-3 bg-gray-100 hover:bg-gray-200 text-gray-600 rounded-xl flex items-center justify-center"
+                          title="Test Link"
+                        >
+                          <ExternalLink size={16} />
+                        </a>
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      <label className="text-xs font-black uppercase tracking-widest text-gray-500 flex items-center space-x-2">
+                        <span className="w-2 h-2 rounded-full bg-rose-500"></span>
+                        <span>Mercy Group (Abuja 4) Link</span>
+                      </label>
+                      <div className="flex space-x-2">
+                        <input
+                          type="url"
+                          placeholder="https://chat.whatsapp.com/..."
+                          value={whatsappMercyAbuja4Url}
+                          onChange={(e) => setWhatsappMercyAbuja4Url(e.target.value)}
+                          className="flex-1 px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl text-sm font-mono font-medium outline-none focus:ring-2 focus:ring-[#25D366]"
+                        />
+                        <a
+                          href={whatsappMercyAbuja4Url}
                           target="_blank"
                           rel="noreferrer"
                           className="p-3 bg-gray-100 hover:bg-gray-200 text-gray-600 rounded-xl flex items-center justify-center"
@@ -6512,48 +6591,9 @@ export default function AdminDashboard() {
           {/* OVERVIEW TAB */}
           {activeTab === 'overview' && (
             <div className="space-y-10">
-              {/* Live Status Highlight */}
-              <div className="bg-[#1A1F3C] text-white p-6 rounded-3xl shadow-xl flex flex-col md:flex-row items-center justify-between gap-6 border border-white/10">
-                <div className="flex items-center space-x-4">
-                  <div className={cn(
-                    "w-12 h-12 rounded-2xl flex items-center justify-center font-black text-xl shadow-inner shrink-0",
-                    totalLiveInZoomCount > 0 ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/30" : "bg-gray-800 text-gray-400 border border-gray-700"
-                  )}>
-                    {totalLiveInZoomCount > 0 ? <Flame className="animate-pulse text-emerald-400" size={24} /> : <Video size={24} />}
-                  </div>
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h4 className="text-lg font-black text-white">Live Zoom Attendance Monitor</h4>
-                      <span className={cn(
-                        "px-3 py-0.5 text-[10px] font-black uppercase tracking-wider rounded-full border",
-                        totalLiveInZoomCount > 0 
-                          ? "bg-emerald-500/20 text-emerald-400 border-emerald-500/40 animate-pulse" 
-                          : "bg-gray-800 text-gray-400 border-gray-700"
-                      )}>
-                        {totalLiveInZoomCount > 0 ? `${totalLiveInZoomCount} LIVE ATTENDEES` : 'OFFLINE'}
-                      </span>
-                    </div>
-                    <p className="text-xs text-gray-300 font-medium mt-0.5">
-                      {totalLiveInZoomCount > 0 
-                        ? `Currently tracking ${liveGuestsList.length} non-registered visitor(s) and ${liveMembersList.length} registered member(s) in Zoom.`
-                        : "Real-time presence updates automatically whenever visitors or members join the Zoom prayer call."}
-                    </p>
-                  </div>
-                </div>
-
-                <button
-                  onClick={() => setShowLiveRosterModal(true)}
-                  className="px-5 py-3 bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-black uppercase tracking-wider rounded-xl transition-all shadow-lg shadow-emerald-500/20 flex items-center space-x-2 cursor-pointer"
-                >
-                  <Users size={16} />
-                  <span>View Live Roster ({totalLiveInZoomCount})</span>
-                </button>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                 {[
-                  { label: "Live in Zoom Now", value: totalLiveInZoomCount.toString(), trend: `${liveGuestsList.length} Guests + ${liveMembersList.length} Mem`, icon: Flame, color: "text-emerald-600", bg: "bg-emerald-50" },
-                  { label: "Registered Members", value: members.length.toString(), trend: "+Live", icon: Users, color: "text-blue-600", bg: "bg-blue-50" },
+                  { label: "Registered Members", value: members.length.toString(), trend: "Directory", icon: Users, color: "text-blue-600", bg: "bg-blue-50" },
                   { label: "Recognized Visitors", value: guestRecords.length.toString(), trend: "Tracked", icon: Video, color: "text-[#F26522]", bg: "bg-orange-50" },
                   { label: "Submitted Testimonies", value: testimonies.length.toString(), trend: "Firestore", icon: MessageSquare, color: "text-purple-600", bg: "bg-purple-50" },
                 ].map((stat, idx) => (
@@ -6976,173 +7016,6 @@ export default function AdminDashboard() {
             <AdminStaffManagementTab members={members} />
           )}
 
-          {/* LIVE ZOOM ROOM ROSTER MODAL */}
-          {showLiveRosterModal && (
-            <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-              <div className="bg-white rounded-3xl max-w-4xl w-full max-h-[90vh] overflow-hidden shadow-2xl flex flex-col border border-gray-100 animate-in fade-in zoom-in-95 duration-200">
-                {/* Header */}
-                <div className="bg-[#1A1F3C] p-6 text-white flex items-center justify-between">
-                  <div className="flex items-center space-x-3">
-                    <div className="w-10 h-10 rounded-2xl bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 flex items-center justify-center">
-                      <Flame size={22} className="animate-pulse" />
-                    </div>
-                    <div>
-                      <div className="flex items-center space-x-2">
-                        <h3 className="text-xl font-black text-white">Live Zoom Prayer Room Roster</h3>
-                        <span className="px-2.5 py-0.5 bg-emerald-500 text-slate-900 rounded-full text-[10px] font-black uppercase tracking-wider animate-pulse">
-                          LIVE COUNT
-                        </span>
-                      </div>
-                      <p className="text-xs text-gray-400 font-medium mt-0.5">
-                        Real-time monitor of all visitors and registered members currently logged into the Zoom prayer meeting.
-                      </p>
-                    </div>
-                  </div>
-                  <button 
-                    onClick={() => setShowLiveRosterModal(false)}
-                    className="p-2.5 bg-white/10 hover:bg-white/20 text-white rounded-xl transition-all cursor-pointer"
-                  >
-                    <X size={20} />
-                  </button>
-                </div>
-
-                {/* Counter Summary Bar */}
-                <div className="bg-gray-50 border-b border-gray-100 p-4 px-6 grid grid-cols-3 gap-4 text-center">
-                  <div className="bg-white p-3 rounded-2xl border border-gray-200 shadow-sm">
-                    <p className="text-[10px] font-black uppercase tracking-wider text-gray-400">Total Attending</p>
-                    <p className="text-2xl font-black text-[#1A1F3C]">{totalLiveInZoomCount}</p>
-                  </div>
-                  <div className="bg-emerald-50/70 p-3 rounded-2xl border border-emerald-200 shadow-sm">
-                    <p className="text-[10px] font-black uppercase tracking-wider text-emerald-700">Visitors / Guests</p>
-                    <p className="text-2xl font-black text-emerald-700">{liveGuestsList.length}</p>
-                  </div>
-                  <div className="bg-blue-50/70 p-3 rounded-2xl border border-blue-200 shadow-sm">
-                    <p className="text-[10px] font-black uppercase tracking-wider text-blue-700">Registered Members</p>
-                    <p className="text-2xl font-black text-blue-700">{liveMembersList.length}</p>
-                  </div>
-                </div>
-
-                {/* Content Body */}
-                <div className="p-6 overflow-y-auto flex-1 space-y-6">
-                  {totalLiveInZoomCount === 0 ? (
-                    <div className="p-12 text-center space-y-3 bg-gray-50 rounded-2xl border border-dashed border-gray-200">
-                      <Video size={48} className="mx-auto text-gray-300" />
-                      <p className="font-black text-gray-600 text-lg">No Attendees Currently Active in Zoom</p>
-                      <p className="text-xs text-gray-400 max-w-md mx-auto font-medium">
-                        Live attendance updates automatically in real-time as soon as a visitor or registered member joins the Zoom prayer session.
-                      </p>
-                    </div>
-                  ) : (
-                    <div className="space-y-6">
-                      {/* Section: Live Visitors */}
-                      {liveGuestsList.length > 0 && (
-                        <div className="space-y-3">
-                          <h4 className="text-xs font-black uppercase tracking-widest text-emerald-700 flex items-center space-x-2">
-                            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-                            <span>Live Visitors / Guests ({liveGuestsList.length})</span>
-                          </h4>
-                          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                            {liveGuestsList.map((g) => {
-                              const todaySecs = g.todaySeconds || 0;
-                              const todayMins = g.todayMinutes || Math.floor(todaySecs / 60);
-                              const yearlySecs = g.yearlySeconds || g.totalSeconds || 0;
-                              const yearlyMins = g.yearlyMinutes || g.totalMinutes || Math.floor(yearlySecs / 60);
-
-                              return (
-                                <div key={g.id} className="p-4 bg-emerald-50/50 border border-emerald-200 rounded-2xl flex items-center justify-between space-x-3">
-                                  <div className="flex items-center space-x-3">
-                                    <div className="w-10 h-10 rounded-full bg-emerald-600 text-white font-black flex items-center justify-center text-xs uppercase shrink-0 shadow-sm ring-2 ring-emerald-400 animate-pulse">
-                                      {g.guestName ? g.guestName.charAt(0).toUpperCase() : 'G'}
-                                    </div>
-                                    <div>
-                                      <p className="font-black text-[#1A1F3C] text-sm">{g.guestName || 'Anonymous Guest'}</p>
-                                      <div className="flex items-center gap-2 text-[11px] text-gray-500 font-medium">
-                                        {g.guestPhone && (
-                                          <span className="text-[#F26522] font-bold flex items-center">
-                                            <Phone size={10} className="mr-1" />
-                                            {g.guestPhone}
-                                          </span>
-                                        )}
-                                        <span className="text-gray-400">• {g.deviceInfo || 'Web Browser'}</span>
-                                      </div>
-                                    </div>
-                                  </div>
-
-                                  <div className="text-right shrink-0">
-                                    <span className="inline-block px-2.5 py-1 bg-emerald-600 text-white text-[10px] font-black rounded-lg uppercase">
-                                      {todayMins > 0 ? `${todayMins}m Today` : `${todaySecs}s Today`}
-                                    </span>
-                                    <p className="text-[10px] text-gray-400 mt-1 font-mono">{yearlyMins}m all-time</p>
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Section: Live Members */}
-                      {liveMembersList.length > 0 && (
-                        <div className="space-y-3">
-                          <h4 className="text-xs font-black uppercase tracking-widest text-blue-700 flex items-center space-x-2">
-                            <span className="w-2 h-2 rounded-full bg-blue-500 animate-pulse"></span>
-                            <span>Live Registered Members ({liveMembersList.length})</span>
-                          </h4>
-                          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                            {liveMembersList.map((m) => {
-                              const todayMins = m.todayMinutes || 0;
-                              const yearMins = m.thisYearMinutes || m.thisWeekMinutes || 0;
-
-                              return (
-                                <div key={m.uid} className="p-4 bg-blue-50/50 border border-blue-200 rounded-2xl flex items-center justify-between space-x-3">
-                                  <div className="flex items-center space-x-3">
-                                    <div className="w-10 h-10 rounded-full bg-[#1A1F3C] text-white font-black flex items-center justify-center text-xs uppercase shrink-0 shadow-sm ring-2 ring-blue-400 animate-pulse">
-                                      {m.displayName ? m.displayName.charAt(0).toUpperCase() : 'M'}
-                                    </div>
-                                    <div>
-                                      <p className="font-black text-[#1A1F3C] text-sm">{m.displayName || 'Unnamed Member'}</p>
-                                      <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-gray-500 font-medium mt-0.5">
-                                        <span className="inline-flex items-center space-x-1 px-2 py-0.5 bg-emerald-50 text-emerald-800 text-[10px] font-bold rounded-md border border-emerald-200">
-                                          <MessageCircle size={10} className="text-emerald-600 shrink-0" />
-                                          <span>{getMemberWhatsAppCommunity(m)}</span>
-                                        </span>
-                                        {m.country && <span className="text-gray-400">• {m.country}</span>}
-                                      </div>
-                                    </div>
-                                  </div>
-
-                                  <div className="text-right shrink-0">
-                                    <span className="inline-block px-2.5 py-1 bg-blue-600 text-white text-[10px] font-black rounded-lg uppercase">
-                                      {todayMins}m Today
-                                    </span>
-                                    <p className="text-[10px] text-gray-400 mt-1 font-mono">{yearMins}m this year</p>
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                {/* Footer */}
-                <div className="p-4 bg-gray-50 border-t border-gray-100 flex items-center justify-between">
-                  <span className="text-xs text-gray-400 font-medium">
-                    ⚡ Real-time presence updates active
-                  </span>
-                  <button
-                    onClick={() => setShowLiveRosterModal(false)}
-                    className="px-6 py-2.5 bg-[#1A1F3C] hover:bg-[#252b4e] text-white text-xs font-black uppercase tracking-wider rounded-xl transition-all cursor-pointer"
-                  >
-                    Close Roster
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-
           {showEstherGroupModal && (
             <EstherGroupModal
               isOpen={showEstherGroupModal}
@@ -7158,7 +7031,7 @@ export default function AdminDashboard() {
               isOpen={showJoyfulGroupModal}
               onClose={() => setShowJoyfulGroupModal(false)}
               members={members}
-              onFilterByJoyful={() => setCommunityFilter("Joyful Group (Abuja)")}
+              onFilterByJoyful={() => setCommunityFilter("Joyful Group (Abuja 1)")}
               onOpenAttendanceReport={() => setActiveTab('attendance-reports')}
             />
           )}
@@ -7193,6 +7066,61 @@ export default function AdminDashboard() {
                 setTimeout(() => setMemberFeedback(null), 5000);
               }}
             />
+          )}
+
+          <ShareRegistrationModal
+            isOpen={showShareRegModal}
+            onClose={() => setShowShareRegModal(false)}
+            communityOptions={dynamicCommunityOptions}
+          />
+
+          <MembersBackupModal
+            isOpen={showBackupModal}
+            onClose={() => setShowBackupModal(false)}
+            members={members}
+            isSuperAdmin={isSuperAdmin}
+            onSuccess={(msg) => {
+              setMemberFeedback({ type: 'success', message: msg });
+              setTimeout(() => setMemberFeedback(null), 6000);
+            }}
+          />
+
+          {showDeleteAllGuestRecordsModal && (
+            <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-[#1A1F3C]/70 backdrop-blur-sm">
+              <div className="bg-white rounded-3xl shadow-2xl max-w-md w-full p-6 sm:p-7 space-y-5 border border-gray-100">
+                <div className="flex items-start space-x-3">
+                  <div className="w-11 h-11 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
+                    <AlertTriangle size={22} />
+                  </div>
+                  <div className="space-y-1">
+                    <h3 className="text-lg font-black text-[#1A1F3C]">Delete All Guest Records?</h3>
+                    <p className="text-xs text-gray-600 leading-relaxed">
+                      This will permanently delete all unregistered visitor records (<strong>{guestRecords.length}</strong> unique visitors) from guest attendance history. Registered members will not be affected.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    disabled={isDeletingAllGuestRecords}
+                    onClick={() => setShowDeleteAllGuestRecordsModal(false)}
+                    className="px-4 py-2.5 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-black uppercase tracking-wider cursor-pointer disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isDeletingAllGuestRecords}
+                    onClick={handleDeleteAllGuestRecords}
+                    className="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black uppercase tracking-wider flex items-center space-x-1.5 cursor-pointer disabled:opacity-50 shadow-md"
+                  >
+                    <Trash2 size={14} className={isDeletingAllGuestRecords ? 'animate-spin' : ''} />
+                    <span>{isDeletingAllGuestRecords ? 'Deleting...' : 'Delete All'}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
           )}
 
         </div>

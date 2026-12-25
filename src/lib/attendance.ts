@@ -12,33 +12,95 @@ import { UserProfile, ZoomParticipantLog } from '../types';
 import { getMemberWhatsAppCommunity } from './whatsapp';
 
 /**
+ * Get current Date shifted to WAT (UTC+1) for consistent UTC getter formatting
+ */
+function getWatNow(): Date {
+  const now = new Date();
+  const watOffsetMs = 1 * 60 * 60 * 1000;
+  return new Date(now.getTime() + watOffsetMs);
+}
+
+/**
  * Get current date string in YYYY-MM-DD format (WAT timezone)
  */
 export function getTodayDateString(): string {
-  const now = new Date();
-  // WAT is UTC+1
-  const watOffsetMs = 1 * 60 * 60 * 1000;
-  const watTime = new Date(now.getTime() + watOffsetMs);
-  return watTime.toISOString().split('T')[0];
+  return getWatNow().toISOString().split('T')[0];
 }
 
 /**
- * Get start date string for current year (Jan 1st)
+ * Get start date string for current year (Jan 1st, WAT timezone)
  */
 export function getYearStartDateString(): string {
-  const now = new Date();
-  return `${now.getFullYear()}-01-01`;
+  return `${getWatNow().getUTCFullYear()}-01-01`;
 }
 
 /**
- * Get start date string for current week (Monday)
+ * Get start date string for current week (Monday, WAT timezone)
  */
 export function getWeekStartDateString(): string {
-  const now = new Date();
-  const day = now.getDay(); // 0 is Sun, 1 is Mon...
-  const diff = now.getDate() - day + (day === 0 ? -6 : 1); // adjust when day is sunday
-  const monday = new Date(now.setDate(diff));
+  const watNow = getWatNow();
+  const day = watNow.getUTCDay(); // 0 is Sun, 1 is Mon...
+  const diff = day === 0 ? -6 : 1 - day;
+  const monday = new Date(watNow.getTime() + diff * 24 * 60 * 60 * 1000);
   return monday.toISOString().split('T')[0];
+}
+
+/**
+ * Compute the latest YYYY-MM-DD date from a list of date strings
+ */
+export function getLatestAttendedDate(dates: string[]): string {
+  const valid = dates.filter((d) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d));
+  if (valid.length === 0) return '';
+  return valid.sort()[valid.length - 1];
+}
+
+/**
+ * Recompute total, yearly, and weekly prayer minutes from a member's dailyMinutes map (WAT timezone)
+ */
+export function computeAttendanceTotals(dailyMinutesMap: Record<string, number>) {
+  const yearStart = getYearStartDateString();
+  const weekStart = getWeekStartDateString();
+  let totalMinutes = 0;
+  let thisYearMinutes = 0;
+  let thisWeekMinutes = 0;
+
+  Object.entries(dailyMinutesMap || {}).forEach(([dateStr, rawMins]) => {
+    const mins = Number(rawMins) || 0;
+    if (mins <= 0) return;
+    totalMinutes += mins;
+    if (dateStr >= yearStart) {
+      thisYearMinutes += mins;
+    }
+    if (dateStr >= weekStart) {
+      thisWeekMinutes += mins;
+    }
+  });
+
+  return { totalMinutes, thisYearMinutes, thisWeekMinutes };
+}
+
+/**
+ * Safe check for whether a member profile shows attendance on a specific date
+ * (ignores stale todayMinutes unless lastAttendedDate matches todayStr).
+ */
+export function getProfileAttendanceForDate(
+  member: UserProfile,
+  dateStr: string,
+  todayStr: string = getTodayDateString()
+): { isPresent: boolean; minutes: number } {
+  const hasInDaysList = Array.isArray(member.attendanceDaysList) && member.attendanceDaysList.includes(dateStr);
+  const dailyRecordedMins = member.dailyMinutes?.[dateStr] || 0;
+  const hasFreshTodayMinutes =
+    dateStr === todayStr &&
+    member.lastAttendedDate === todayStr &&
+    (member.todayMinutes || 0) > 0;
+
+  const isPresent = Boolean(hasInDaysList || dailyRecordedMins > 0 || hasFreshTodayMinutes);
+  const minutes = dailyRecordedMins > 0
+    ? dailyRecordedMins
+    : (isPresent ? (hasFreshTodayMinutes ? (member.todayMinutes || 0) : 60) : 0);
+
+  return { isPresent, minutes };
 }
 
 /**
@@ -284,38 +346,56 @@ export function isAttendeeMatchingMember(
     }
   }
 
-  // 3. Match by Normalized Name
+  // 3. Match by Normalized Name (checks Zoom Name, Display Name, and WhatsApp Name)
   const normGuest = normalizeAttendeeName(attendeeName);
-  const normMember = normalizeAttendeeName(member.displayName || (member as any).name || '');
+  if (!normGuest) return false;
 
-  if (!normGuest || !normMember) return false;
+  const candidateMemberNames = [
+    member.displayName,
+    member.zoomName,
+    member.whatsappName,
+    (member as any).name
+  ]
+    .filter((n): n is string => typeof n === 'string' && n.trim().length > 0)
+    .map(n => normalizeAttendeeName(n))
+    .filter(n => n.length > 0);
 
-  // Exact normalized match (case, punctuation, and title-agnostic)
-  if (normGuest === normMember) {
-    return true;
-  }
+  // Deduplicate candidate normalized names
+  const uniqueMemberNames = Array.from(new Set(candidateMemberNames));
+  if (uniqueMemberNames.length === 0) return false;
 
-  // Substring matching for names with length >= 4
-  if (normGuest.length >= 4 && normMember.length >= 4) {
-    if (normMember.includes(normGuest) || normGuest.includes(normMember)) {
+  const guestWords = normGuest.split(' ').filter(w => w.length >= 2);
+
+  for (const normMember of uniqueMemberNames) {
+    // 1. Exact normalized match (case, punctuation, emoji, and title-agnostic)
+    if (normGuest === normMember) {
       return true;
     }
-  }
 
-  // Word set comparison (e.g. "Aghedo Thomas Osariemhe" vs "Thomas Osariemhe Aghedo" or "Friday Aghedo" vs "Bro Friday Aghedo")
-  const guestWords = normGuest.split(' ').filter(w => w.length >= 3);
-  const memberWords = normMember.split(' ').filter(w => w.length >= 3);
+    const memberWords = normMember.split(' ').filter(w => w.length >= 2);
+    const guestSignificant = guestWords.filter(w => w.length >= 3);
+    const memberSignificant = memberWords.filter(w => w.length >= 3);
 
-  if (guestWords.length >= 2 && memberWords.length >= 2) {
-    const commonWords = guestWords.filter(gw => memberWords.includes(gw));
-    if (commonWords.length >= 2 || commonWords.length === Math.min(guestWords.length, memberWords.length)) {
-      return true;
+    // 2. Multi-word token match (word-boundary safe: prevents "Love" matching "Loveth" or "Mary" matching "Rosemary")
+    if (guestSignificant.length >= 2 && memberSignificant.length >= 2) {
+      const commonWords = guestSignificant.filter(gw => memberSignificant.includes(gw));
+      if (
+        commonWords.length >= 2 ||
+        commonWords.length === Math.min(guestSignificant.length, memberSignificant.length)
+      ) {
+        return true;
+      }
     }
-  }
 
-  // Single word nickname match when exact (e.g. "Joy" === "Joy", "Grace" === "Grace", "Loveth" === "Loveth")
-  if (guestWords.length === 1 && memberWords.length === 1 && guestWords[0] === memberWords[0] && guestWords[0].length >= 3) {
-    return true;
+    // 3. Exact complete word subset match only when the shorter side has at least 2 words
+    // e.g. "Friday Aghedo" matches "Aghedo Friday Osaro", but single word "Grace" won't match "Grace Ekundayo" or "Gracefield"
+    if (guestWords.length >= 2 && memberWords.length >= 2) {
+      const shorter = guestWords.length <= memberWords.length ? guestWords : memberWords;
+      const longer = guestWords.length <= memberWords.length ? memberWords : guestWords;
+      if (shorter.every(w => longer.includes(w))) {
+        return true;
+      }
+    }
   }
 
   return false;

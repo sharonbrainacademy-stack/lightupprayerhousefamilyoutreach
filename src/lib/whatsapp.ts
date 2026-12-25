@@ -41,8 +41,20 @@ export const DEFAULT_WHATSAPP_GROUPS: Record<string, { name: string; url: string
     url: "https://chat.whatsapp.com/LightUpPrayerLagos"
   },
   joyful_abuja: {
-    name: "Joyful Group (Abuja)",
+    name: "Joyful Group (Abuja 1)",
     url: "https://chat.whatsapp.com/LightUpPrayerAbuja"
+  },
+  peace_abuja_2: {
+    name: "Peace Group (Abuja 2)",
+    url: "https://chat.whatsapp.com/LightUpPrayerAbuja2"
+  },
+  praise_abuja_3: {
+    name: "Praise Group (Abuja 3)",
+    url: "https://chat.whatsapp.com/LightUpPrayerAbuja3"
+  },
+  mercy_abuja_4: {
+    name: "Mercy Group (Abuja 4)",
+    url: "https://chat.whatsapp.com/LightUpPrayerAbuja4"
   },
   grace_asaba: {
     name: "Grace Group (Asaba)",
@@ -57,10 +69,24 @@ export const DEFAULT_WHATSAPP_GROUPS: Record<string, { name: string; url: string
 export const WHATSAPP_COMMUNITY_OPTIONS: string[] = [
   "Esther’s Group (Benin)",
   "King David’s Group (Lagos)",
-  "Joyful Group (Abuja)",
+  "Joyful Group (Abuja 1)",
+  "Peace Group (Abuja 2)",
+  "Praise Group (Abuja 3)",
+  "Mercy Group (Abuja 4)",
   "Grace Group (Asaba)",
   "Global / International"
 ];
+
+/**
+ * Normalizes legacy community names to current names.
+ */
+function normalizeCommunityName(name: string): string {
+  const trimmed = name.trim();
+  if (trimmed === 'Joyful Group (Abuja)' || trimmed.toLowerCase() === 'joyful group (abuja)') {
+    return 'Joyful Group (Abuja 1)';
+  }
+  return trimmed;
+}
 
 /**
  * Extracts and normalizes the member's WhatsApp community name.
@@ -68,16 +94,16 @@ export const WHATSAPP_COMMUNITY_OPTIONS: string[] = [
 export function getMemberWhatsAppCommunity(member?: { whatsappGroupName?: string; whatsappCommunity?: string; whatsappGroup?: string } | null): string {
   if (!member) return 'Unassigned';
   if (member.whatsappGroupName && member.whatsappGroupName.trim()) {
-    return member.whatsappGroupName.trim();
+    return normalizeCommunityName(member.whatsappGroupName);
   }
   if (member.whatsappCommunity && member.whatsappCommunity.trim()) {
-    return member.whatsappCommunity.trim();
+    return normalizeCommunityName(member.whatsappCommunity);
   }
   if (member.whatsappGroup && member.whatsappGroup.trim()) {
     const val = member.whatsappGroup.trim();
     // If it's not simply a telephone number
     if (val.length > 3 && !/^\+?[0-9\s\-()]{7,}$/.test(val)) {
-      return val;
+      return normalizeCommunityName(val);
     }
   }
   return 'Unassigned';
@@ -172,12 +198,16 @@ export async function getWhatsAppConfig(): Promise<WhatsAppConfig> {
       const data = configSnap.data();
       return {
         mainGroupUrl: data.mainGroupUrl || DEFAULT_WHATSAPP_GROUPS.global.url,
-        regionalGroups: data.regionalGroups || {
+        regionalGroups: {
           esther_benin: DEFAULT_WHATSAPP_GROUPS.esther_benin.url,
           king_david_lagos: DEFAULT_WHATSAPP_GROUPS.king_david_lagos.url,
           joyful_abuja: DEFAULT_WHATSAPP_GROUPS.joyful_abuja.url,
+          peace_abuja_2: DEFAULT_WHATSAPP_GROUPS.peace_abuja_2.url,
+          praise_abuja_3: DEFAULT_WHATSAPP_GROUPS.praise_abuja_3.url,
+          mercy_abuja_4: DEFAULT_WHATSAPP_GROUPS.mercy_abuja_4.url,
           grace_asaba: DEFAULT_WHATSAPP_GROUPS.grace_asaba.url,
-          global: DEFAULT_WHATSAPP_GROUPS.global.url
+          global: DEFAULT_WHATSAPP_GROUPS.global.url,
+          ...data.regionalGroups
         },
         totalClicks: data.totalClicks || 0
       };
@@ -192,6 +222,9 @@ export async function getWhatsAppConfig(): Promise<WhatsAppConfig> {
       esther_benin: DEFAULT_WHATSAPP_GROUPS.esther_benin.url,
       king_david_lagos: DEFAULT_WHATSAPP_GROUPS.king_david_lagos.url,
       joyful_abuja: DEFAULT_WHATSAPP_GROUPS.joyful_abuja.url,
+      peace_abuja_2: DEFAULT_WHATSAPP_GROUPS.peace_abuja_2.url,
+      praise_abuja_3: DEFAULT_WHATSAPP_GROUPS.praise_abuja_3.url,
+      mercy_abuja_4: DEFAULT_WHATSAPP_GROUPS.mercy_abuja_4.url,
       grace_asaba: DEFAULT_WHATSAPP_GROUPS.grace_asaba.url,
       global: DEFAULT_WHATSAPP_GROUPS.global.url
     },
@@ -252,10 +285,34 @@ export function getPublicOrigin(): string {
 }
 
 /**
+ * Generate the direct public URL to the member registration form,
+ * optionally pre-selecting a prayer group via ?group=...
+ */
+export function getRegistrationFormUrl(groupName?: string): string {
+  const base = `${getPublicOrigin()}/join`;
+  const params = new URLSearchParams();
+  params.set('source', 'whatsapp');
+  if (groupName && groupName.trim() && groupName !== 'all') {
+    params.set('group', groupName.trim());
+  }
+  return `${base}?${params.toString()}`;
+}
+
+/**
+ * Generate a friendly WhatsApp / SMS invitation message with the registration link
+ */
+export function getRegistrationShareMessage(groupName?: string): string {
+  const url = getRegistrationFormUrl(groupName);
+  const groupLine = groupName && groupName.trim() && groupName !== 'all'
+    ? ` for *${groupName.trim()}*`
+    : '';
+  return `🔥 *Light Up Prayer House — Member Registration*\n\nBeloved, please take 1 minute at your comfort to complete our quick member registration${groupLine}.\n\nAll you need is:\n• Zoom Name\n• WhatsApp Name\n• WhatsApp Phone Number\n• Prayer Group\n\nNo Google account or email needed!\n\n👉 Register here:\n${url}`;
+}
+
+/**
  * Generate WhatsApp Share URL with tracking parameters
  */
-export function generateWhatsAppShareUrl(customText?: string): string {
-  const baseUrl = `${getPublicOrigin()}/join?source=whatsapp`;
-  const text = customText || `🔥 Join us at Light Up Prayer House for daily live prayer sessions and kingdom fellowship!\n\nRegister for fellowship & prayer cell placement here:\n${baseUrl}`;
+export function generateWhatsAppShareUrl(customText?: string, groupName?: string): string {
+  const text = customText || getRegistrationShareMessage(groupName);
   return `https://wa.me/?text=${encodeURIComponent(text)}`;
 }

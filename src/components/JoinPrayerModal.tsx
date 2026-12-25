@@ -4,11 +4,11 @@
  */
 
 import React, { useState, useEffect } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
-import { 
-  X, UserCheck, Users, Flame, Video, CheckCircle2, 
-  ArrowRight, ShieldCheck, Globe, Phone, Mail, User, 
-  Sparkles, Heart, Check, ExternalLink, LogIn, ChevronRight
+import { motion } from 'motion/react';
+import {
+  X, UserCheck, Users, Flame, Video, CheckCircle2,
+  ArrowRight, ShieldCheck, Globe, Phone, User,
+  Sparkles, Heart, Check, ChevronRight, MessageCircle
 } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 import { useZoomSession } from '../lib/ZoomContext';
@@ -21,15 +21,13 @@ interface JoinPrayerModalProps {
 }
 
 export function JoinPrayerModal({ isOpen, onClose, defaultTab = 'visitor' }: JoinPrayerModalProps) {
-  const { user, profile, login, authError, isLoggingIn } = useAuth();
-  const { 
-    launchZoom, 
-    guestName, 
-    guestPhone, 
-    setGuestName, 
+  const { user, profile } = useAuth();
+  const {
+    launchZoom,
+    guestName,
+    guestPhone,
+    setGuestName,
     setGuestPhone,
-    yearlySeconds,
-    formatTime,
     saveMemberRegistration,
     localMemberProfile,
   } = useZoomSession();
@@ -41,23 +39,27 @@ export function JoinPrayerModal({ isOpen, onClose, defaultTab = 'visitor' }: Joi
   const [visitorPhone, setVisitorPhone] = useState(guestPhone || localStorage.getItem('zoom_guest_phone') || '');
   const [visitorCountry, setVisitorCountry] = useState(localStorage.getItem('zoom_guest_country') || '');
 
-  // Member Registration Form State
-  const [memberName, setMemberName] = useState(
-    profile?.displayName || localMemberProfile?.displayName || visitorName || ''
+  // Member Registration Form State (Zoom Name, WhatsApp Name, WhatsApp Phone, Prayer Community)
+  const [zoomName, setZoomName] = useState(
+    localMemberProfile?.zoomName || localMemberProfile?.displayName || profile?.displayName || visitorName || ''
   );
-  const [memberEmail, setMemberEmail] = useState(
-    user?.email || profile?.email || localMemberProfile?.email || ''
+  const [whatsappName, setWhatsappName] = useState(
+    localMemberProfile?.whatsappName || profile?.whatsappName || ''
   );
   const [memberPhone, setMemberPhone] = useState(
-    profile?.phone || localMemberProfile?.phone || visitorPhone || ''
+    localMemberProfile?.phone || profile?.phone || visitorPhone || ''
   );
-  const [memberCountry, setMemberCountry] = useState(
-    profile?.country || localMemberProfile?.country || visitorCountry || 'Nigeria'
-  );
-  const [memberCommunity, setMemberCommunity] = useState(
-    profile?.whatsappCommunity || profile?.whatsappGroupName || localMemberProfile?.whatsappCommunity || 'Global Prayer Altar'
-  );
+  const [memberCommunity, setMemberCommunity] = useState(() => {
+    const saved =
+      localMemberProfile?.whatsappCommunity ||
+      localMemberProfile?.whatsappGroupName ||
+      profile?.whatsappCommunity ||
+      profile?.whatsappGroupName ||
+      '';
+    return saved && saved !== 'Unassigned' ? saved : '';
+  });
   const [isRegisteringMember, setIsRegisteringMember] = useState(false);
+  const [isWhatsappConfirmed, setIsWhatsappConfirmed] = useState(false);
   const [regSuccessMessage, setRegSuccessMessage] = useState('');
   const [regErrorMessage, setRegErrorMessage] = useState('');
 
@@ -67,51 +69,66 @@ export function JoinPrayerModal({ isOpen, onClose, defaultTab = 'visitor' }: Joi
       const storedGuestName = guestName || localStorage.getItem('zoom_guest_name') || '';
       const storedGuestPhone = guestPhone || localStorage.getItem('zoom_guest_phone') || '';
       const storedCountry = localStorage.getItem('zoom_guest_country') || '';
-      
+
       setVisitorName(storedGuestName);
       setVisitorPhone(storedGuestPhone);
       setVisitorCountry(storedCountry);
 
-      if (profile?.displayName || localMemberProfile?.displayName) {
-        setMemberName(profile?.displayName || localMemberProfile?.displayName || '');
-      } else if (storedGuestName && !memberName) {
-        setMemberName(storedGuestName);
+      const knownZoom = localMemberProfile?.zoomName || localMemberProfile?.displayName || profile?.zoomName || profile?.displayName || '';
+      if (knownZoom) {
+        setZoomName(knownZoom);
+      } else if (storedGuestName && !zoomName) {
+        setZoomName(storedGuestName);
       }
 
-      if (profile?.email || localMemberProfile?.email || user?.email) {
-        setMemberEmail(profile?.email || localMemberProfile?.email || user?.email || '');
+      if (localMemberProfile?.whatsappName || profile?.whatsappName) {
+        setWhatsappName(localMemberProfile?.whatsappName || profile?.whatsappName || '');
       }
 
-      if (profile?.phone || localMemberProfile?.phone) {
-        setMemberPhone(profile?.phone || localMemberProfile?.phone || '');
+      if (localMemberProfile?.phone || profile?.phone) {
+        setMemberPhone(localMemberProfile?.phone || profile?.phone || '');
       } else if (storedGuestPhone && !memberPhone) {
         setMemberPhone(storedGuestPhone);
       }
 
-      if (profile?.country || localMemberProfile?.country) {
-        setMemberCountry(profile?.country || localMemberProfile?.country || 'Nigeria');
+      const savedGroup =
+        localMemberProfile?.whatsappCommunity ||
+        localMemberProfile?.whatsappGroupName ||
+        profile?.whatsappCommunity ||
+        profile?.whatsappGroupName ||
+        '';
+      if (savedGroup && savedGroup !== 'Unassigned') {
+        setMemberCommunity(savedGroup);
       }
 
       if (defaultTab) {
         setActiveTab(defaultTab);
       }
+      setRegErrorMessage('');
+      setRegSuccessMessage('');
+      setIsWhatsappConfirmed(false);
     }
   }, [isOpen, defaultTab, profile, localMemberProfile, user, guestName, guestPhone]);
 
   if (!isOpen) return null;
 
   const isAlreadyRegisteredMember = Boolean(
-    user || profile?.displayName || localMemberProfile?.isRegistered
+    localMemberProfile?.isRegistered || (user && profile?.role === 'member' && profile?.whatsappName)
   );
 
-  const effectiveDisplayName = profile?.displayName || localMemberProfile?.displayName || user?.displayName;
+  const effectiveDisplayName =
+    localMemberProfile?.zoomName ||
+    localMemberProfile?.displayName ||
+    profile?.zoomName ||
+    profile?.displayName ||
+    user?.displayName;
 
   // Handle Visitor launch
   const handleContinueAsVisitor = (e: React.FormEvent) => {
     e.preventDefault();
     const cleanName = visitorName.trim() || 'Visitor';
     const cleanPhone = visitorPhone.trim();
-    
+
     setGuestName(cleanName);
     setGuestPhone(cleanPhone);
     if (visitorCountry) {
@@ -122,15 +139,33 @@ export function JoinPrayerModal({ isOpen, onClose, defaultTab = 'visitor' }: Joi
     launchZoom(undefined, false, cleanName, cleanPhone);
   };
 
-  // Handle Member Registration submission
+  // Handle Member Registration submission (no Google, no email, no country)
   const handleMemberRegistrationSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!memberName.trim()) {
-      setRegErrorMessage('Please enter your full name.');
+    const cleanZoom = zoomName.trim();
+    const cleanWhatsApp = whatsappName.trim();
+    const cleanPhone = memberPhone.trim();
+    const phoneDigitsOnly = cleanPhone.replace(/\D/g, '');
+    const cleanCommunity = memberCommunity.trim();
+
+    if (!cleanZoom) {
+      setRegErrorMessage('Please enter your Zoom name.');
       return;
     }
-    if (!memberEmail.trim()) {
-      setRegErrorMessage('Please enter your email address.');
+    if (!cleanWhatsApp) {
+      setRegErrorMessage('Please enter your WhatsApp name.');
+      return;
+    }
+    if (!cleanPhone || phoneDigitsOnly.length < 10 || phoneDigitsOnly.length > 15) {
+      setRegErrorMessage('Please enter a valid WhatsApp phone number (10–15 digits).');
+      return;
+    }
+    if (!isWhatsappConfirmed) {
+      setRegErrorMessage('Please confirm that this phone number is active on WhatsApp.');
+      return;
+    }
+    if (!cleanCommunity || cleanCommunity === 'Unassigned') {
+      setRegErrorMessage('Please select your Prayer Group / Community.');
       return;
     }
 
@@ -140,20 +175,21 @@ export function JoinPrayerModal({ isOpen, onClose, defaultTab = 'visitor' }: Joi
 
     try {
       const result = await saveMemberRegistration({
-        displayName: memberName.trim(),
-        email: memberEmail.trim().toLowerCase(),
-        phone: memberPhone.trim(),
-        country: memberCountry.trim(),
-        whatsappCommunity: memberCommunity.trim(),
-        whatsappGroupName: memberCommunity.trim(),
+        zoomName: cleanZoom,
+        whatsappName: cleanWhatsApp,
+        displayName: cleanZoom,
+        phone: cleanPhone,
+        whatsappCommunity: cleanCommunity,
+        whatsappGroupName: cleanCommunity,
+        whatsappConfirmed: isWhatsappConfirmed,
       });
 
       if (result.success) {
-        setRegSuccessMessage('🎉 Membership registration successful! Welcome to Light Up Prayer House family.');
+        setRegSuccessMessage('Membership registration successful! Welcome to Light Up Prayer House family.');
         setTimeout(() => {
           onClose();
-          launchZoom(undefined, false, memberName.trim(), memberPhone.trim());
-        }, 1200);
+          launchZoom(undefined, false, cleanZoom, cleanPhone);
+        }, 1000);
       } else {
         setRegErrorMessage(result.error || 'Failed to complete registration. Please try again.');
       }
@@ -167,9 +203,8 @@ export function JoinPrayerModal({ isOpen, onClose, defaultTab = 'visitor' }: Joi
 
   // Switch to Member Registration from Visitor view
   const handleSwitchToMemberReg = () => {
-    if (visitorName && !memberName) setMemberName(visitorName);
+    if (visitorName && !zoomName) setZoomName(visitorName);
     if (visitorPhone && !memberPhone) setMemberPhone(visitorPhone);
-    if (visitorCountry && !memberCountry) setMemberCountry(visitorCountry);
     setActiveTab('member');
   };
 
@@ -261,14 +296,11 @@ export function JoinPrayerModal({ isOpen, onClose, defaultTab = 'visitor' }: Joi
                   </div>
                   <div className="space-y-1">
                     <span className="px-2.5 py-0.5 bg-emerald-100 text-emerald-800 text-[10px] font-black uppercase tracking-wider rounded-full">
-                      Verified Member
+                      Registered Member
                     </span>
                     <h3 className="text-xl font-black text-emerald-950">
                       Welcome, {effectiveDisplayName || 'Valued Member'}!
                     </h3>
-                    <p className="text-xs text-emerald-800 font-medium">
-                      Your membership is registered. Your prayer minutes and attendance will be automatically credited to your altar record.
-                    </p>
                   </div>
 
                   <div className="pt-2">
@@ -276,7 +308,7 @@ export function JoinPrayerModal({ isOpen, onClose, defaultTab = 'visitor' }: Joi
                       type="button"
                       onClick={() => {
                         onClose();
-                        launchZoom(undefined, false, effectiveDisplayName, profile?.phone || localMemberProfile?.phone);
+                        launchZoom(undefined, false, effectiveDisplayName, localMemberProfile?.phone || profile?.phone);
                       }}
                       className="w-full py-4 bg-[#F26522] hover:bg-[#d9561a] text-white rounded-2xl font-black uppercase tracking-widest text-xs shadow-xl shadow-[#F26522]/30 flex items-center justify-center space-x-2 transition-all cursor-pointer hover:scale-[1.01]"
                     >
@@ -286,56 +318,26 @@ export function JoinPrayerModal({ isOpen, onClose, defaultTab = 'visitor' }: Joi
                     </button>
                   </div>
 
-                  <div className="flex items-center justify-center space-x-4 pt-2 text-[11px] text-gray-500">
-                    <span>Community: <strong className="text-gray-700">{profile?.whatsappCommunity || localMemberProfile?.whatsappCommunity || 'Global Altar'}</strong></span>
+                  <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 pt-2 text-[11px] text-gray-600">
+                    {(localMemberProfile?.whatsappName || profile?.whatsappName) && (
+                      <span>WhatsApp: <strong className="text-gray-800">{localMemberProfile?.whatsappName || profile?.whatsappName}</strong></span>
+                    )}
+                    <span>Group: <strong className="text-gray-800">{localMemberProfile?.whatsappCommunity || profile?.whatsappCommunity || 'Global / International'}</strong></span>
                   </div>
                 </div>
               ) : (
-                /* One-Time Member Registration Form */
+                /* One-Time Member Registration Form (No Google, No Email, No Country) */
                 <div className="space-y-5">
-                  <div className="space-y-1">
-                    <div className="flex items-center space-x-2 text-[#F26522]">
-                      <ShieldCheck size={18} />
-                      <h3 className="text-sm font-black uppercase tracking-wider text-[#1A1F3C]">
-                        One-Time Member Registration
-                      </h3>
-                    </div>
-                    <p className="text-xs text-gray-500 leading-relaxed">
-                      Please register once to join the Light Up Prayer House family. This secures your lifetime prayer log, assigns you to a prayer altar, and remembers you on all future prayer sessions.
-                    </p>
+                  <div className="flex items-center space-x-2 text-[#F26522]">
+                    <ShieldCheck size={18} />
+                    <h3 className="text-sm font-black uppercase tracking-wider text-[#1A1F3C]">
+                      Member Registration
+                    </h3>
                   </div>
 
-                  {/* Google Quick Sign-In Alternative */}
-                  <div className="bg-gray-50 p-4 rounded-2xl border border-gray-200 text-center space-y-2.5">
-                    <p className="text-[11px] font-bold text-gray-600">Have a Google Account? Instant 1-Click Registration:</p>
-                    <button
-                      type="button"
-                      disabled={isLoggingIn}
-                      onClick={async () => {
-                        const success = await login();
-                        if (success) {
-                          setRegSuccessMessage('Signed in successfully! Launching prayer...');
-                          setTimeout(() => {
-                            onClose();
-                            launchZoom();
-                          }, 1000);
-                        }
-                      }}
-                      className="w-full py-2.5 px-4 bg-white hover:bg-gray-100 disabled:opacity-60 text-gray-800 border border-gray-300 rounded-xl text-xs font-bold flex items-center justify-center space-x-2 shadow-sm transition-all cursor-pointer"
-                    >
-                      <LogIn size={15} className="text-[#F26522]" />
-                      <span>{isLoggingIn ? 'Signing in...' : 'Register with Google Account'}</span>
-                    </button>
-                    <div className="relative flex py-1 items-center">
-                      <div className="flex-grow border-t border-gray-200"></div>
-                      <span className="flex-shrink mx-2 text-[10px] text-gray-400 font-bold uppercase">Or Fill Quick Form</span>
-                      <div className="flex-grow border-t border-gray-200"></div>
-                    </div>
-                  </div>
-
-                  {(regErrorMessage || authError) && (
+                  {regErrorMessage && (
                     <div className="p-3 bg-red-50 border border-red-200 text-red-700 text-xs font-bold rounded-xl">
-                      {regErrorMessage || authError}
+                      {regErrorMessage}
                     </div>
                   )}
 
@@ -347,36 +349,19 @@ export function JoinPrayerModal({ isOpen, onClose, defaultTab = 'visitor' }: Joi
                   )}
 
                   <form onSubmit={handleMemberRegistrationSubmit} className="space-y-4">
-                    <div className="space-y-1.5">
-                      <label className="text-[10px] font-black uppercase tracking-widest text-gray-400">
-                        Full Name <span className="text-red-500">*</span>
-                      </label>
-                      <div className="relative">
-                        <User className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400" size={16} />
-                        <input
-                          type="text"
-                          required
-                          value={memberName}
-                          onChange={(e) => setMemberName(e.target.value)}
-                          placeholder="e.g. Sister Grace Oladipo / Bro Emmanuel"
-                          className="w-full pl-11 pr-4 py-3 bg-gray-50 rounded-xl border border-gray-200 text-xs font-bold text-[#1A1F3C] outline-none focus:border-[#F26522] focus:bg-white transition-all"
-                        />
-                      </div>
-                    </div>
-
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div className="space-y-1.5">
                         <label className="text-[10px] font-black uppercase tracking-widest text-gray-400">
-                          Email Address <span className="text-red-500">*</span>
+                          Zoom Name <span className="text-red-500">*</span>
                         </label>
                         <div className="relative">
-                          <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" size={16} />
+                          <Video className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" size={16} />
                           <input
-                            type="email"
+                            type="text"
                             required
-                            value={memberEmail}
-                            onChange={(e) => setMemberEmail(e.target.value)}
-                            placeholder="your.email@example.com"
+                            value={zoomName}
+                            onChange={(e) => setZoomName(e.target.value)}
+                            placeholder="Exact name on Zoom"
                             className="w-full pl-10 pr-3 py-3 bg-gray-50 rounded-xl border border-gray-200 text-xs font-bold text-[#1A1F3C] outline-none focus:border-[#F26522] focus:bg-white transition-all"
                           />
                         </div>
@@ -384,12 +369,32 @@ export function JoinPrayerModal({ isOpen, onClose, defaultTab = 'visitor' }: Joi
 
                       <div className="space-y-1.5">
                         <label className="text-[10px] font-black uppercase tracking-widest text-gray-400">
-                          WhatsApp / Phone
+                          WhatsApp Name <span className="text-red-500">*</span>
+                        </label>
+                        <div className="relative">
+                          <MessageCircle className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#25D366]" size={16} />
+                          <input
+                            type="text"
+                            required
+                            value={whatsappName}
+                            onChange={(e) => setWhatsappName(e.target.value)}
+                            placeholder="Exact name on WhatsApp"
+                            className="w-full pl-10 pr-3 py-3 bg-gray-50 rounded-xl border border-gray-200 text-xs font-bold text-[#1A1F3C] outline-none focus:border-[#F26522] focus:bg-white transition-all"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1.5">
+                        <label className="text-[10px] font-black uppercase tracking-widest text-gray-400">
+                          WhatsApp Phone Number <span className="text-red-500">*</span>
                         </label>
                         <div className="relative">
                           <Phone className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" size={16} />
                           <input
                             type="tel"
+                            required
                             value={memberPhone}
                             onChange={(e) => setMemberPhone(e.target.value)}
                             placeholder="+234 800 000 0000"
@@ -397,45 +402,37 @@ export function JoinPrayerModal({ isOpen, onClose, defaultTab = 'visitor' }: Joi
                           />
                         </div>
                       </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div className="space-y-1.5">
-                        <label className="text-[10px] font-black uppercase tracking-widest text-gray-400">
-                          Country of Residence
-                        </label>
-                        <div className="relative">
-                          <Globe className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" size={16} />
-                          <input
-                            type="text"
-                            value={memberCountry}
-                            onChange={(e) => setMemberCountry(e.target.value)}
-                            placeholder="e.g. Nigeria, United Kingdom, USA"
-                            className="w-full pl-10 pr-3 py-3 bg-gray-50 rounded-xl border border-gray-200 text-xs font-bold text-[#1A1F3C] outline-none focus:border-[#F26522] focus:bg-white transition-all"
-                          />
-                        </div>
-                      </div>
 
                       <div className="space-y-1.5">
                         <label className="text-[10px] font-black uppercase tracking-widest text-gray-400">
-                          WhatsApp Prayer Community
+                          WhatsApp Prayer Community <span className="text-red-500">*</span>
                         </label>
                         <select
+                          required
                           value={memberCommunity}
                           onChange={(e) => setMemberCommunity(e.target.value)}
-                          className="w-full px-3 py-3 bg-gray-50 rounded-xl border border-gray-200 text-xs font-bold text-[#1A1F3C] outline-none focus:border-[#F26522] focus:bg-white transition-all"
+                          className={`w-full px-3 py-3 bg-gray-50 rounded-xl border border-gray-200 text-xs font-bold outline-none focus:border-[#F26522] focus:bg-white transition-all cursor-pointer ${memberCommunity ? 'text-[#1A1F3C]' : 'text-gray-400'}`}
                         >
-                          <option value="Global Prayer Altar">Global Prayer Altar</option>
-                          <option value="Esther’s Group (Benin)">Esther’s Group (Benin)</option>
-                          <option value="King David’s Group (Lagos)">King David’s Group (Lagos)</option>
-                          <option value="Joyful Group (Abuja)">Joyful Group (Abuja)</option>
-                          <option value="Grace Group (Asaba)">Grace Group (Asaba)</option>
-                          <option value="Youth on Fire Altar">Youth on Fire Altar</option>
-                          <option value="Men of Intercession">Men of Intercession</option>
-                          <option value="Women of Grace & Power">Women of Grace & Power</option>
+                          <option value="">-- Select your Prayer Group --</option>
+                          {WHATSAPP_COMMUNITY_OPTIONS.map(opt => (
+                            <option key={opt} value={opt} className="text-[#1A1F3C]">{opt}</option>
+                          ))}
                         </select>
                       </div>
                     </div>
+
+                    <label className="flex items-center space-x-2.5 p-3 bg-[#25D366]/10 border border-[#25D366]/30 rounded-xl cursor-pointer">
+                      <input
+                        type="checkbox"
+                        required
+                        checked={isWhatsappConfirmed}
+                        onChange={(e) => setIsWhatsappConfirmed(e.target.checked)}
+                        className="w-4 h-4 rounded border-gray-300 text-[#25D366] focus:ring-[#25D366] shrink-0"
+                      />
+                      <span className="text-[11px] font-bold text-[#1A1F3C]">
+                        I confirm this phone number is active on WhatsApp. <span className="text-red-500">*</span>
+                      </span>
+                    </label>
 
                     <button
                       type="submit"
@@ -447,7 +444,7 @@ export function JoinPrayerModal({ isOpen, onClose, defaultTab = 'visitor' }: Joi
                       ) : (
                         <>
                           <Check size={16} />
-                          <span>Complete One-Time Registration & Join Prayer</span>
+                          <span>Complete Registration & Join Prayer</span>
                         </>
                       )}
                     </button>
@@ -472,23 +469,20 @@ export function JoinPrayerModal({ isOpen, onClose, defaultTab = 'visitor' }: Joi
                 </p>
               </div>
 
-              {/* Continuous Opportunity to Become a Member Banner */}
-              <div className="bg-gradient-to-br from-[#1A1F3C] to-[#2a3261] text-white p-5 rounded-2xl shadow-md space-y-3 border border-white/10">
-                <div className="flex items-center space-x-2 text-[#F26522]">
-                  <Heart size={18} className="fill-current text-[#F26522]" />
+              {/* Register Button Card */}
+              <div className="bg-gradient-to-br from-[#1A1F3C] to-[#2a3261] text-white p-4 rounded-2xl shadow-md flex items-center justify-between gap-3 border border-white/10">
+                <div className="flex items-center space-x-2.5">
+                  <Heart size={18} className="fill-current text-[#F26522] shrink-0" />
                   <h4 className="text-xs font-black uppercase tracking-wider text-white">
-                    Become a Full Member Anytime
+                    New Member?
                   </h4>
                 </div>
-                <p className="text-xs text-gray-300 leading-relaxed">
-                  Continue today as an honored visitor, or complete a 1-minute registration to have your personal prayer milestones permanently recorded.
-                </p>
                 <button
                   type="button"
                   onClick={handleSwitchToMemberReg}
-                  className="w-full py-2.5 px-4 bg-white/10 hover:bg-white/20 text-white border border-white/20 rounded-xl text-xs font-black uppercase tracking-wider flex items-center justify-center space-x-2 transition-all cursor-pointer"
+                  className="py-2 px-4 bg-white/10 hover:bg-white/20 text-white border border-white/20 rounded-xl text-xs font-black uppercase tracking-wider flex items-center space-x-1.5 transition-all cursor-pointer shrink-0"
                 >
-                  <span>Register as a Member (One-Time)</span>
+                  <span>Register</span>
                   <ChevronRight size={14} className="text-amber-400" />
                 </button>
               </div>

@@ -8,15 +8,20 @@
         "uid": { "type": "string" },
         "email": { "type": "string", "format": "email" },
         "displayName": { "type": "string" },
+        "zoomName": { "type": "string" },
+        "whatsappName": { "type": "string" },
+        "phone": { "type": "string" },
         "role": { "type": "string", "enum": ["super_admin", "admin_assistant", "member"] },
         "permissions": { "type": "array", "items": { "type": "string" } },
         "country": { "type": "string" },
         "timezone": { "type": "string" },
         "whatsappGroup": { "type": "string" },
+        "whatsappGroupName": { "type": "string" },
+        "whatsappCommunity": { "type": "string" },
         "attendanceCount": { "type": "number" },
         "joinedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["uid", "email", "role"]
+      "required": ["uid", "role"]
     },
     "Theme": {
       "title": "Weekly Theme",

@@ -4,7 +4,7 @@
  */
 
 import React from 'react';
-import { Video, ExternalLink, CheckCircle2, AlertCircle, Clock, WifiOff, StopCircle, Maximize2, Minimize2, Radio } from 'lucide-react';
+import { Video, ExternalLink, CheckCircle2, AlertCircle, Maximize2, Minimize2, Radio } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 import { getTodayDateString } from '../lib/attendance';
 import { useZoomSession, ZOOM_MEETING_URL, ZOOM_EMBED_URL, ZOOM_MEETING_ID, ZOOM_PASSCODE } from '../lib/ZoomContext';
@@ -19,9 +19,6 @@ interface ZoomAttendanceCardProps {
 export function ZoomAttendanceCard({ className = '', variant = 'full' }: ZoomAttendanceCardProps) {
   const { user, profile } = useAuth();
   const {
-    isMeetingActive,
-    activeSeconds,
-    yearlySeconds,
     showEmbeddedZoom,
     setShowEmbeddedZoom,
     toastMessage,
@@ -31,13 +28,12 @@ export function ZoomAttendanceCard({ className = '', variant = 'full' }: ZoomAtt
     guestPhone,
     setShowNamePrompt,
     launchZoom,
-    stopZoomSession,
-    formatTime,
   } = useZoomSession();
 
   const todayStr = getTodayDateString();
+  const freshTodayMinutes = profile?.lastAttendedDate === todayStr ? (profile?.todayMinutes || 0) : 0;
   const isAttendedToday = Boolean(
-    profile?.attendanceDaysList?.includes(todayStr) || profile?.lastAttendedDate === todayStr || (profile?.todayMinutes || 0) > 0 || activeSeconds > 0
+    profile?.attendanceDaysList?.includes(todayStr) || profile?.lastAttendedDate === todayStr || freshTodayMinutes > 0
   );
 
   return (
@@ -48,7 +44,7 @@ export function ZoomAttendanceCard({ className = '', variant = 'full' }: ZoomAtt
       </div>
 
       {/* Live Global Signal Banner if meeting is going on anywhere */}
-      {(isGlobalMeetingLive || isMeetingActive) && (
+      {isGlobalMeetingLive && (
         <div className="bg-emerald-500/15 border border-emerald-500/40 rounded-2xl p-3 flex items-center justify-between text-emerald-300 text-xs font-bold animate-pulse">
           <div className="flex items-center space-x-2">
             <Radio className="w-4 h-4 text-emerald-400 shrink-0" />
@@ -69,13 +65,8 @@ export function ZoomAttendanceCard({ className = '', variant = 'full' }: ZoomAtt
           <h2 className="text-xl font-black uppercase tracking-tight">Daily Prayer Zoom Meeting</h2>
         </div>
 
-        {/* Live Attendance Status Pill */}
-        {isMeetingActive ? (
-          <span className="px-3 py-1 bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 rounded-full text-[11px] font-black uppercase tracking-wider flex items-center space-x-1.5 animate-pulse">
-            <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
-            <span>Counting Zoom Time</span>
-          </span>
-        ) : isAttendedToday ? (
+        {/* Attendance Status Pill */}
+        {isAttendedToday ? (
           <span className="px-3 py-1 bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 rounded-full text-[11px] font-black uppercase tracking-wider flex items-center space-x-1.5">
             <CheckCircle2 size={13} className="text-emerald-400" />
             <span>Attended Today</span>
@@ -100,63 +91,28 @@ export function ZoomAttendanceCard({ className = '', variant = 'full' }: ZoomAtt
         </div>
       </div>
 
-      {/* Real-time Time Spent Counter Box */}
-      <div className="bg-white/5 border border-white/10 rounded-2xl p-4 space-y-3">
-        <div className="flex items-center justify-between">
-          <div className="space-y-1">
-            <div className="flex items-center space-x-2 text-xs font-bold text-gray-300">
-              <Clock className="w-4 h-4 text-[#F26522]" />
-              <span>Time Spent in Zoom Today:</span>
-            </div>
-            <p className="text-2xl font-mono font-black text-[#F26522]">
-              {formatTime(activeSeconds)}
-            </p>
-          </div>
-
-          {isMeetingActive ? (
-            <button
-              onClick={stopZoomSession}
-              className="px-3 py-2 bg-rose-600/80 hover:bg-rose-600 text-white rounded-xl text-xs font-bold flex items-center space-x-1.5 transition-all cursor-pointer shadow-lg"
-            >
-              <StopCircle size={14} />
-              <span>Exited Zoom? Stop Counter</span>
-            </button>
-          ) : (
-            <div className="text-right">
-              <span className="text-[10px] font-bold text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-1 rounded-lg inline-block">
-                Auto-starts on Launch
-              </span>
-            </div>
-          )}
-        </div>
-
-        <div className="text-[10px] text-gray-400 font-medium flex flex-wrap items-center justify-between gap-1 pt-1 border-t border-white/5">
-          {user ? (
-            <span>Saved to your profile: <strong className="text-white">{profile?.todayMinutes || Math.floor(activeSeconds / 60)} minutes</strong> recorded today.</span>
-          ) : (
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span>
-                Visitor Attendance: <strong className="text-white">{guestName || 'Guest'}</strong> {guestPhone ? `(${guestPhone})` : ''}
-              </span>
-              {yearlySeconds > 0 && (
-                <span className="text-blue-400 font-bold bg-blue-500/10 border border-blue-500/20 px-2 py-0.5 rounded-md text-[9px]">
-                  {formatTime(yearlySeconds)} yearly
-                </span>
-              )}
-              <button
-                onClick={() => setShowNamePrompt(true)}
-                className="text-[#F26522] hover:underline font-bold ml-1 cursor-pointer text-[10px]"
-              >
-                (Edit Name/Phone)
-              </button>
-            </div>
-          )}
-          {isMeetingActive && (
-            <span className="text-emerald-400 font-bold">
-              • Syncing live to church prayer log
+      {/* Member / Visitor Info Strip */}
+      <div className="text-[11px] text-gray-300 font-medium flex flex-wrap items-center justify-between gap-1 bg-white/5 border border-white/10 rounded-2xl px-4 py-3">
+        {user ? (
+          <span>
+            Attendance recorded today: <strong className="text-white">{isAttendedToday ? 'Present' : 'Not marked yet'}</strong>
+            {freshTodayMinutes > 0 && (
+              <> • <strong className="text-white">{freshTodayMinutes} mins</strong></>
+            )}
+          </span>
+        ) : (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span>
+              Visitor: <strong className="text-white">{guestName || 'Guest'}</strong> {guestPhone ? `(${guestPhone})` : ''}
             </span>
-          )}
-        </div>
+            <button
+              onClick={() => setShowNamePrompt(true)}
+              className="text-[#F26522] hover:underline font-bold ml-1 cursor-pointer text-[10px]"
+            >
+              (Edit Name/Phone)
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Toast Alert */}
@@ -173,11 +129,11 @@ export function ZoomAttendanceCard({ className = '', variant = 'full' }: ZoomAtt
           <div className="flex items-center justify-between px-2 py-1">
             <span className="text-xs font-bold text-gray-300">Embedded Zoom Web Player</span>
             <button
-              onClick={stopZoomSession}
+              onClick={() => setShowEmbeddedZoom(false)}
               className="text-xs font-bold text-rose-400 hover:text-rose-300 flex items-center space-x-1 cursor-pointer"
             >
               <Minimize2 size={14} />
-              <span>Close & Exit Player</span>
+              <span>Close Player</span>
             </button>
           </div>
           <iframe

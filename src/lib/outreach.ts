@@ -28,22 +28,6 @@ export interface OutreachProject {
 
 export const DEFAULT_OUTREACH_PROJECTS: OutreachProject[] = [
   {
-    id: 'seed-outreach-1',
-    title: "Community Food Relief Drive",
-    category: "Hunger Relief",
-    location: "Lagos & Environs, Nigeria",
-    date: "July 2026",
-    image: "https://images.unsplash.com/photo-1488521787991-ed7bbaae773c?auto=format&fit=crop&q=80",
-    videoUrl: "https://www.youtube.com/watch?v=kXYiU_JCYtU",
-    raised: 4500,
-    goal: 10000,
-    description: "Providing staple food baskets, grains, and emergency sustenance packages to vulnerable families and widows across rural communities.",
-    beneficiariesCount: "850+ Families",
-    status: 'active',
-    showOnHome: true,
-    order: 1
-  },
-  {
     id: 'seed-outreach-2',
     title: "Back to School & Child Education Mission",
     category: "Education",
@@ -167,7 +151,11 @@ export function subscribeOutreach(
         callback(activeDefaults);
       } else {
         const list: OutreachProject[] = snapshot.docs
-          .filter(docSnap => !deletedIds.includes(docSnap.id))
+          .filter(docSnap => {
+            if (deletedIds.includes(docSnap.id) || docSnap.id === 'seed-outreach-1') return false;
+            const title = String(docSnap.data().title || '').trim().toLowerCase();
+            return title !== 'community food relief drive';
+          })
           .map((docSnap) => {
             const data = docSnap.data();
             return {

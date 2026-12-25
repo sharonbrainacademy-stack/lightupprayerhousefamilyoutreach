@@ -29,8 +29,8 @@ const navItems = [
 export function Navbar() {
   const [isOpen, setIsOpen] = useState(false);
   const [showDonateModal, setShowDonateModal] = useState(false);
-  const { user, profile, login, logout } = useAuth();
-  const { isMeetingActive, activeSeconds, isGlobalMeetingLive, launchZoom, openJoinPrayerModal, formatTime } = useZoomSession();
+  const { user, profile, logout } = useAuth();
+  const { isGlobalMeetingLive, openJoinPrayerModal } = useZoomSession();
   const branding = useSiteBranding();
   const location = useLocation();
 
@@ -88,30 +88,18 @@ export function Navbar() {
               <button
                 onClick={(e) => {
                   e.preventDefault();
-                  if (isMeetingActive) {
-                    launchZoom(e);
-                  } else {
-                    openJoinPrayerModal('visitor');
-                  }
+                  openJoinPrayerModal('visitor');
                 }}
                 className={cn(
                   "w-full px-3 py-1 rounded-lg text-[11px] font-black uppercase tracking-wider flex items-center justify-center space-x-1.5 transition-all shadow-sm cursor-pointer border",
-                  isMeetingActive
-                    ? "bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-500 animate-pulse"
-                    : isGlobalMeetingLive
+                  isGlobalMeetingLive
                     ? "bg-[#F26522] hover:bg-[#d9561a] text-white border-[#F26522] ring-2 ring-emerald-400/60"
                     : "bg-white/10 hover:bg-white/20 text-white border-white/20"
                 )}
                 title="Join Daily Prayer Session"
               >
                 <Flame className="w-3 h-3 fill-current text-amber-400" />
-                <span>
-                  {isMeetingActive
-                    ? `In Prayer (${formatTime(activeSeconds)})`
-                    : isGlobalMeetingLive
-                    ? "🟢 Live Prayer"
-                    : "Join Prayer"}
-                </span>
+                <span>{isGlobalMeetingLive ? "🟢 Live Prayer" : "Join Prayer"}</span>
               </button>
             </div>
             
@@ -128,12 +116,12 @@ export function Navbar() {
                 </div>
               </div>
             ) : (
-              <button
-                onClick={login}
-                className="ml-2 px-3 py-1.5 bg-white/10 text-white border border-white/20 rounded-lg text-xs font-bold hover:bg-white/20 transition-all cursor-pointer"
+              <Link
+                to="/join"
+                className="ml-2 px-3 py-1.5 bg-white/10 text-white border border-white/20 rounded-lg text-xs font-bold hover:bg-[#F26522] hover:border-[#F26522] transition-all"
               >
-                Sign In
-              </button>
+                Register
+              </Link>
             )}
           </div>
 
@@ -152,30 +140,18 @@ export function Navbar() {
               <button
                 onClick={(e) => {
                   e.preventDefault();
-                  if (isMeetingActive) {
-                    launchZoom(e);
-                  } else {
-                    openJoinPrayerModal('visitor');
-                  }
+                  openJoinPrayerModal('visitor');
                 }}
                 className={cn(
                   "px-2.5 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider flex items-center justify-center space-x-1 transition-all shadow-sm cursor-pointer border whitespace-nowrap",
-                  isMeetingActive
-                    ? "bg-emerald-600 text-white border-emerald-500 animate-pulse"
-                    : isGlobalMeetingLive
+                  isGlobalMeetingLive
                     ? "bg-[#F26522] text-white border-[#F26522]"
                     : "bg-white/10 text-white border-white/20"
                 )}
                 title="Join Daily Prayer Session"
               >
                 <Flame className="w-2.5 h-2.5 fill-current text-amber-400 shrink-0" />
-                <span>
-                  {isMeetingActive
-                    ? "In Prayer"
-                    : isGlobalMeetingLive
-                    ? "Live Prayer"
-                    : "Join Prayer"}
-                </span>
+                <span>{isGlobalMeetingLive ? "Live Prayer" : "Join Prayer"}</span>
               </button>
             </div>
 
@@ -213,22 +189,12 @@ export function Navbar() {
                 onClick={(e) => {
                   e.preventDefault();
                   setIsOpen(false);
-                  if (isMeetingActive) {
-                    launchZoom(e);
-                  } else {
-                    openJoinPrayerModal('visitor');
-                  }
+                  openJoinPrayerModal('visitor');
                 }}
                 className="w-full flex items-center justify-center space-x-2 px-4 py-3 bg-[#F26522] text-white rounded-xl text-xs font-black uppercase tracking-wider shadow-lg cursor-pointer"
               >
                 <Flame className="w-4 h-4 fill-current text-amber-300" />
-                <span>
-                  {isMeetingActive
-                    ? `In Prayer (${formatTime(activeSeconds)})`
-                    : isGlobalMeetingLive
-                    ? "🟢 Live Prayer Session"
-                    : "Join Daily Prayer"}
-                </span>
+                <span>{isGlobalMeetingLive ? "🟢 Live Prayer Session" : "Join Daily Prayer"}</span>
               </button>
             </div>
 
@@ -265,12 +231,13 @@ export function Navbar() {
                   Sign Out ({profile?.displayName || user.email})
                 </button>
               ) : (
-                <button
-                  onClick={() => { login(); setIsOpen(false); }}
-                  className="w-full text-center px-3.5 py-3 bg-white/10 text-white rounded-xl text-sm font-black uppercase tracking-wider cursor-pointer hover:bg-white/20"
+                <Link
+                  to="/join"
+                  onClick={() => setIsOpen(false)}
+                  className="block w-full text-center px-3.5 py-3 bg-white/10 text-white rounded-xl text-sm font-black uppercase tracking-wider hover:bg-[#F26522] transition-all"
                 >
-                  Sign In
-                </button>
+                  Member Registration
+                </Link>
               )}
             </div>
           </div>
@@ -370,12 +337,8 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   const { profile } = useAuth();
   const { 
     isGlobalMeetingLive, 
-    isMeetingActive, 
-    activeSeconds, 
     launchZoom, 
-    stopZoomSession, 
     endGlobalLiveMeeting,
-    formatTime,
     showNamePrompt,
     setShowNamePrompt,
     guestName,
@@ -551,35 +514,23 @@ export default function Layout({ children }: { children: React.ReactNode }) {
         )}
       </AnimatePresence>
 
-      {(isGlobalMeetingLive || isMeetingActive) && (
+      {isGlobalMeetingLive && (
         <div className="bg-gradient-to-r from-[#F26522] via-amber-600 to-[#1A1F3C] text-white text-xs font-bold py-2.5 px-4 flex flex-wrap items-center justify-between gap-2 shadow-md z-50">
           <div className="flex items-center space-x-2.5">
             <span className="relative flex h-2.5 w-2.5">
               <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
               <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-400"></span>
             </span>
-            <span>
-              {isMeetingActive 
-                ? `🔥 Zoom Session Active! Time elapsed: ${formatTime(activeSeconds)}` 
-                : "🔥 Live Prayer Session is currently ongoing on Zoom! Click to join directly."}
-            </span>
+            <span>🔥 Live Prayer Session is currently ongoing on Zoom! Click to join directly.</span>
           </div>
           <div className="flex items-center space-x-2">
-            {isMeetingActive && (
-              <button 
-                onClick={stopZoomSession} 
-                className="bg-rose-600 text-white px-3 py-1 rounded-full text-[11px] font-black uppercase tracking-wider hover:bg-rose-700 transition-all cursor-pointer shrink-0 shadow flex items-center space-x-1"
-              >
-                <span>⏹ Exited Zoom? Save Time</span>
-              </button>
-            )}
             <button 
               onClick={(e) => launchZoom(e)} 
               className="bg-white text-[#1A1F3C] px-3 py-1 rounded-full text-[11px] font-black uppercase tracking-wider hover:bg-emerald-400 hover:text-white transition-all cursor-pointer shrink-0 shadow"
             >
-              {isMeetingActive ? "Re-Open Zoom Window" : "Join Live Meeting"}
+              Join Live Meeting
             </button>
-            {profile?.role && profile.role !== 'member' && isGlobalMeetingLive && (
+            {profile?.role && profile.role !== 'member' && (
               <button
                 onClick={endGlobalLiveMeeting}
                 className="bg-red-900/90 hover:bg-red-800 text-white border border-red-400/50 px-3 py-1 rounded-full text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer shrink-0 shadow flex items-center space-x-1"

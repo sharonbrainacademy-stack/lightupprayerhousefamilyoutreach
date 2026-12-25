@@ -9,6 +9,8 @@ export interface UserProfile {
   uid: string;
   email: string;
   displayName?: string;
+  zoomName?: string;
+  whatsappName?: string;
   photoURL?: string;
   role: UserRole;
   permissions?: string[];

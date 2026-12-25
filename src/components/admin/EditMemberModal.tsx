@@ -35,6 +35,7 @@ export const EditMemberModal: React.FC<EditMemberModalProps> = ({
   const { user } = useAuth();
 
   const [displayName, setDisplayName] = useState('');
+  const [whatsappName, setWhatsappName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [country, setCountry] = useState('');
@@ -76,7 +77,8 @@ export const EditMemberModal: React.FC<EditMemberModalProps> = ({
   // Sync state whenever member changes or modal opens
   useEffect(() => {
     if (member) {
-      setDisplayName(member.displayName || '');
+      setDisplayName(member.zoomName || member.displayName || '');
+      setWhatsappName(member.whatsappName || '');
       setEmail(member.email || '');
       setPhone(member.phone || (member as any).phoneNumber || (member as any).whatsappNumber || '');
       setCountry(member.country || '');
@@ -127,12 +129,12 @@ export const EditMemberModal: React.FC<EditMemberModalProps> = ({
     const trimmedPhone = phone.trim();
 
     if (!trimmedName) {
-      setErrorMessage('Member display name is required.');
+      setErrorMessage('Member Zoom name is required.');
       return;
     }
 
-    if (!trimmedEmail || !trimmedEmail.includes('@')) {
-      setErrorMessage('A valid email address is required.');
+    if (trimmedEmail && !trimmedEmail.includes('@')) {
+      setErrorMessage('If provided, email address must be valid.');
       return;
     }
 
@@ -148,6 +150,8 @@ export const EditMemberModal: React.FC<EditMemberModalProps> = ({
 
       const updates: Record<string, any> = {
         displayName: trimmedName,
+        zoomName: trimmedName,
+        whatsappName: whatsappName.trim(),
         email: trimmedEmail,
         phone: trimmedPhone,
         country: country.trim(),
@@ -242,7 +246,7 @@ export const EditMemberModal: React.FC<EditMemberModalProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-[11px] font-black uppercase tracking-wider text-gray-500 mb-1.5">
-                  Full Name / Display Name <span className="text-rose-500">*</span>
+                  Zoom Name <span className="text-rose-500">*</span>
                 </label>
                 <div className="relative">
                   <User size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" />
@@ -251,7 +255,7 @@ export const EditMemberModal: React.FC<EditMemberModalProps> = ({
                     required
                     value={displayName}
                     onChange={(e) => setDisplayName(e.target.value)}
-                    placeholder="e.g. John Doe"
+                    placeholder="Exact name shown on Zoom"
                     className="w-full pl-10 pr-3.5 py-2.5 bg-white border border-gray-200 rounded-xl text-sm font-bold text-[#1A1F3C] outline-none focus:ring-2 focus:ring-[#F26522] focus:border-transparent transition-all"
                   />
                 </div>
@@ -259,16 +263,31 @@ export const EditMemberModal: React.FC<EditMemberModalProps> = ({
 
               <div>
                 <label className="block text-[11px] font-black uppercase tracking-wider text-gray-500 mb-1.5">
-                  Email Address <span className="text-rose-500">*</span>
+                  WhatsApp Name
+                </label>
+                <div className="relative">
+                  <MessageCircle size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-emerald-500" />
+                  <input
+                    type="text"
+                    value={whatsappName}
+                    onChange={(e) => setWhatsappName(e.target.value)}
+                    placeholder="Exact name shown on WhatsApp"
+                    className="w-full pl-10 pr-3.5 py-2.5 bg-white border border-gray-200 rounded-xl text-sm font-bold text-[#1A1F3C] outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent transition-all"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-black uppercase tracking-wider text-gray-500 mb-1.5">
+                  Email Address <span className="text-gray-400 font-normal normal-case">(Optional)</span>
                 </label>
                 <div className="relative">
                   <Mail size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" />
                   <input
                     type="email"
-                    required
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="member@example.com"
+                    placeholder="Optional for registered members"
                     className="w-full pl-10 pr-3.5 py-2.5 bg-white border border-gray-200 rounded-xl text-sm font-bold text-[#1A1F3C] outline-none focus:ring-2 focus:ring-[#F26522] focus:border-transparent transition-all"
                   />
                 </div>

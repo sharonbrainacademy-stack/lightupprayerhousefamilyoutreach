@@ -23,7 +23,8 @@ import { db } from '../../lib/firebase';
 import { UserProfile, ZoomParticipantLog } from '../../types';
 import { 
   getTodayDateString, findMemberForGuestLog, 
-  isAttendeeMatchingMember, purgeDuplicateGuestZoomLogs 
+  isAttendeeMatchingMember, purgeDuplicateGuestZoomLogs,
+  computeAttendanceTotals, getLatestAttendedDate, getProfileAttendanceForDate
 } from '../../lib/attendance';
 import { getMemberWhatsAppCommunity, WHATSAPP_COMMUNITY_OPTIONS } from '../../lib/whatsapp';
 import { cn } from '../../lib/utils';
@@ -143,6 +144,8 @@ export default function DailyAttendanceReport({
   // Guest logs auto-purge & clean state
   const [isPurgingGuests, setIsPurgingGuests] = useState(false);
   const [purgeFeedback, setPurgeFeedback] = useState<string | null>(null);
+  const [showDeleteAllGuestsModal, setShowDeleteAllGuestsModal] = useState(false);
+  const [isDeletingAllGuests, setIsDeletingAllGuests] = useState(false);
 
   // Auto purge duplicate guest logs when members change or selected date changes
   useEffect(() => {
@@ -170,6 +173,40 @@ export default function DailyAttendanceReport({
     } finally {
       setIsPurgingGuests(false);
       setTimeout(() => setPurgeFeedback(null), 5000);
+    }
+  };
+
+  const handleDeleteAllUnregisteredGuests = async () => {
+    const targets = validGuestLogsList.filter(l => Boolean(l.id));
+    if (targets.length === 0) {
+      setShowDeleteAllGuestsModal(false);
+      return;
+    }
+
+    setIsDeletingAllGuests(true);
+    setPurgeFeedback(null);
+    try {
+      const CHUNK_SIZE = 400;
+      for (let i = 0; i < targets.length; i += CHUNK_SIZE) {
+        const chunk = targets.slice(i, i + CHUNK_SIZE);
+        const batch = writeBatch(db);
+        chunk.forEach(log => {
+          batch.delete(doc(db, 'zoom_participant_logs', log.id));
+        });
+        await batch.commit();
+      }
+      setShowDeleteAllGuestsModal(false);
+      if (selectedGroup === 'unregistered') {
+        setSelectedGroup('all');
+      }
+      setPurgeFeedback(`Deleted ${targets.length} unregistered guest log${targets.length === 1 ? '' : 's'} for ${selectedDate}.`);
+      setTimeout(() => setPurgeFeedback(null), 6000);
+    } catch (err: any) {
+      console.error('Error deleting all unregistered guests:', err);
+      setPurgeFeedback(`Failed to delete unregistered guests: ${err?.message || 'Database error'}`);
+      setTimeout(() => setPurgeFeedback(null), 6000);
+    } finally {
+      setIsDeletingAllGuests(false);
     }
   };
 
@@ -230,37 +267,45 @@ export default function DailyAttendanceReport({
       }
     }
 
-    // 2. Check member profile attendanceDaysList & dailyMinutes
-    const hasInDaysList = Array.isArray(m.attendanceDaysList) && m.attendanceDaysList.includes(dateStr);
-    const recordedMins = m.dailyMinutes?.[dateStr] || 0;
-    const isPresent = Boolean(hasInDaysList || recordedMins > 0 || (dateStr === todayStr && (m.todayMinutes || 0) > 0));
-    const minutes = recordedMins > 0 ? recordedMins : (isPresent ? (m.todayMinutes || 60) : 0);
-
-    return { isPresent, minutes };
+    // 2. Check member profile attendanceDaysList & dailyMinutes (ignores stale todayMinutes)
+    return getProfileAttendanceForDate(m, dateStr, todayStr);
   };
 
   // Build rows enforcing strict hierarchy:
   // 1. Group by group: each group shows Present members (A-Z) then Absent members (A-Z)
+  // Unregistered guest Zoom logs for selected date (excluding any matched to registered members)
+  const validGuestLogsList = useMemo(() => {
+    return sessionLogs.filter(l => {
+      if (l.isMember || l.memberUid || l.status === 'reversed_absent') return false;
+      const matched = findMemberForGuestLog({ name: l.name, email: l.email, phone: (l as any).phone }, members);
+      return !matched;
+    });
+  }, [sessionLogs, members]);
+
   // 2. Lastly: Unregistered members / guest attendees (A-Z)
   const getProcessedRosterForGroup = (groupName: string, targetDate = selectedDate) => {
+    const isUnregisteredView = groupName === 'unregistered';
+
     // Determine the list of community groups to include
     let targetCommunities: string[] = [];
-    if (groupName === 'all') {
-      const defaultOrder = [...WHATSAPP_COMMUNITY_OPTIONS];
-      const customSet = new Set<string>();
-      members.forEach(m => {
-        const comm = getMemberWhatsAppCommunity(m);
-        if (comm && comm !== 'Unassigned' && !defaultOrder.includes(comm)) {
-          customSet.add(comm);
+    if (!isUnregisteredView) {
+      if (groupName === 'all') {
+        const defaultOrder = [...WHATSAPP_COMMUNITY_OPTIONS];
+        const customSet = new Set<string>();
+        members.forEach(m => {
+          const comm = getMemberWhatsAppCommunity(m);
+          if (comm && comm !== 'Unassigned' && !defaultOrder.includes(comm)) {
+            customSet.add(comm);
+          }
+        });
+        const customList = Array.from(customSet).sort();
+        targetCommunities = [...defaultOrder, ...customList];
+        if (members.some(m => getMemberWhatsAppCommunity(m) === 'Unassigned')) {
+          targetCommunities.push('Unassigned');
         }
-      });
-      const customList = Array.from(customSet).sort();
-      targetCommunities = [...defaultOrder, ...customList];
-      if (members.some(m => getMemberWhatsAppCommunity(m) === 'Unassigned')) {
-        targetCommunities.push('Unassigned');
+      } else {
+        targetCommunities = [groupName];
       }
-    } else {
-      targetCommunities = [groupName];
     }
 
     const groupsData: GroupAttendanceBlock[] = [];
@@ -282,7 +327,7 @@ export default function DailyAttendanceReport({
           uid: m.uid,
           isPresent,
           minutes,
-          displayName: (m.displayName || '').trim() || m.email || 'Unnamed Member',
+          displayName: (m.zoomName || m.displayName || '').trim() || m.email || 'Unnamed Member',
           phone: m.phone || m.whatsappGroup || '',
           email: m.email || '',
           community: getMemberWhatsAppCommunity(m),
@@ -310,25 +355,7 @@ export default function DailyAttendanceReport({
       allRegisteredRows.push(...presentList, ...absentList);
     });
 
-    // Unregistered guest attendees for targetDate
-    // CRITICAL: Any member whose name is under guest/unregistered zoom log, once found in ANY group,
-    // is automatically deleted from Firestore zoom_participant_logs and excluded from guest/unregistered list!
-    const validGuestLogs = sessionLogs.filter(l => {
-      if (l.isMember || l.memberUid || l.status === 'reversed_absent') return false;
-      const matched = findMemberForGuestLog({ name: l.name, email: l.email, phone: (l as any).phone }, members);
-      if (matched) {
-        // Automatically delete from zoom_participant_logs in Firestore
-        if (l.id) {
-          deleteDoc(doc(db, 'zoom_participant_logs', l.id)).catch(err => {
-            console.warn('Auto-deleted guest log for member found in group:', l.id, err);
-          });
-        }
-        return false;
-      }
-      return true;
-    });
-
-    const guestRows: MemberAttendanceRow[] = (groupName === 'all' || groupName === 'Unassigned') ? validGuestLogs.map((g, idx) => ({
+    const guestRows: MemberAttendanceRow[] = (groupName === 'all' || isUnregisteredView) ? validGuestLogsList.map((g, idx) => ({
       member: null,
       uid: g.id || `guest-${idx}-${g.name}`,
       isPresent: true,
@@ -346,22 +373,29 @@ export default function DailyAttendanceReport({
     // Strict unified sequence:
     // 1. Group by group (for each group: Present A-Z, then Absent A-Z)
     // 2. Lastly: Unregistered members (A-Z)
-    const sortedUnified: MemberAttendanceRow[] = [...allRegisteredRows, ...guestRows];
+    const sortedUnified: MemberAttendanceRow[] = isUnregisteredView
+      ? [...guestRows]
+      : [...allRegisteredRows, ...guestRows];
 
-    const presentCount = sortedUnified.filter(r => r.isPresent).length;
-    const absentCount = sortedUnified.filter(r => !r.isPresent).length;
-    const totalCount = sortedUnified.length;
-    const attendanceRate = totalCount > 0 ? Math.round((presentCount / totalCount) * 100) : 0;
+    const registeredPresentList = allRegisteredRows.filter(r => r.isPresent);
+    const registeredAbsentList = allRegisteredRows.filter(r => !r.isPresent);
+    const registeredTotal = allRegisteredRows.length;
+    const registeredPresentCount = registeredPresentList.length;
+    const registeredAbsentCount = registeredAbsentList.length;
+    const registeredAttendanceRate = registeredTotal > 0
+      ? Math.round((registeredPresentCount / registeredTotal) * 100)
+      : 0;
 
     return {
-      total: totalCount,
+      total: isUnregisteredView ? guestRows.length : registeredTotal,
+      combinedTotal: sortedUnified.length,
       totalRegistered: members.length,
       unregisteredCount: guestRows.length,
-      presentCount,
-      absentCount,
-      attendanceRate,
-      presentList: sortedUnified.filter(r => r.isPresent),
-      absentList: sortedUnified.filter(r => !r.isPresent),
+      presentCount: isUnregisteredView ? guestRows.length : registeredPresentCount,
+      absentCount: isUnregisteredView ? 0 : registeredAbsentCount,
+      attendanceRate: isUnregisteredView ? (guestRows.length > 0 ? 100 : 0) : registeredAttendanceRate,
+      presentList: isUnregisteredView ? guestRows : registeredPresentList,
+      absentList: isUnregisteredView ? [] : registeredAbsentList,
       unregisteredGuestsList: guestRows,
       groupsData,
       sortedUnified
@@ -371,7 +405,7 @@ export default function DailyAttendanceReport({
   // Current active report data for the selected group & date
   const activeReport = useMemo(() => {
     return getProcessedRosterForGroup(selectedGroup, selectedDate);
-  }, [members, selectedGroup, selectedDate, sessionLogs]);
+  }, [members, selectedGroup, selectedDate, validGuestLogsList]);
 
   // Filtered displayed rows
   const displayedRows = useMemo(() => {
@@ -456,27 +490,35 @@ export default function DailyAttendanceReport({
         const currentDailyMap = row.member.dailyMinutes ? { ...row.member.dailyMinutes } : {};
 
         if (shouldMarkAbsent) {
-          // Mark as ABSENT
+          // Mark as ABSENT and recompute exact totals/count/latest date
           delete currentDailyMap[selectedDate];
+          const updatedDays = currentDays.filter(d => d !== selectedDate);
+          const totals = computeAttendanceTotals(currentDailyMap);
 
           await updateDoc(userRef, {
             attendanceDaysList: arrayRemove(selectedDate),
-            attendanceCount: Math.max(0, (row.member.attendanceCount || currentDays.length) - 1),
-            totalMinutes: Math.max(0, (row.member.totalMinutes || 0) - (row.minutes || 60)),
+            attendanceCount: updatedDays.length,
+            totalMinutes: totals.totalMinutes,
+            thisYearMinutes: totals.thisYearMinutes,
+            thisWeekMinutes: totals.thisWeekMinutes,
+            lastAttendedDate: getLatestAttendedDate(updatedDays),
             dailyMinutes: currentDailyMap,
             manualAdjustmentNote: `Marked absent on ${new Date().toLocaleDateString()}`,
             ...(selectedDate === todayStr ? { todayMinutes: 0 } : {})
           });
         } else {
-          // Mark as PRESENT
-          const isNewDay = !currentDays.includes(selectedDate);
+          // Mark as PRESENT without double-counting minutes or pushing lastAttendedDate backward
+          const updatedDays = Array.from(new Set([...currentDays, selectedDate]));
           currentDailyMap[selectedDate] = currentDailyMap[selectedDate] || (row.minutes > 0 ? row.minutes : 60);
+          const totals = computeAttendanceTotals(currentDailyMap);
 
           await updateDoc(userRef, {
             attendanceDaysList: arrayUnion(selectedDate),
-            lastAttendedDate: selectedDate,
-            attendanceCount: increment(isNewDay ? 1 : 0),
-            totalMinutes: (row.member.totalMinutes || 0) + currentDailyMap[selectedDate],
+            lastAttendedDate: getLatestAttendedDate(updatedDays),
+            attendanceCount: updatedDays.length,
+            totalMinutes: totals.totalMinutes,
+            thisYearMinutes: totals.thisYearMinutes,
+            thisWeekMinutes: totals.thisWeekMinutes,
             dailyMinutes: currentDailyMap,
             manualAdjustmentNote: `Marked present on ${new Date().toLocaleDateString()}`,
             ...(selectedDate === todayStr ? { todayMinutes: currentDailyMap[selectedDate] } : {})
@@ -539,21 +581,31 @@ export default function DailyAttendanceReport({
         const currentDailyMap = m.dailyMinutes ? { ...m.dailyMinutes } : {};
 
         if (targetStatus === 'present') {
-          const isNewDay = !currentDays.includes(dateToApply);
+          const updatedDays = Array.from(new Set([...currentDays, dateToApply]));
           currentDailyMap[dateToApply] = currentDailyMap[dateToApply] || 60;
+          const totals = computeAttendanceTotals(currentDailyMap);
           batch.update(userRef, {
             attendanceDaysList: arrayUnion(dateToApply),
-            lastAttendedDate: dateToApply,
-            attendanceCount: increment(isNewDay ? 1 : 0),
+            lastAttendedDate: getLatestAttendedDate(updatedDays),
+            attendanceCount: updatedDays.length,
+            totalMinutes: totals.totalMinutes,
+            thisYearMinutes: totals.thisYearMinutes,
+            thisWeekMinutes: totals.thisWeekMinutes,
             dailyMinutes: currentDailyMap,
             manualAdjustmentNote: `Batch marked present on ${new Date().toLocaleDateString()}`,
             ...(dateToApply === todayStr ? { todayMinutes: currentDailyMap[dateToApply] } : {})
           });
         } else {
           delete currentDailyMap[dateToApply];
+          const updatedDays = currentDays.filter(d => d !== dateToApply);
+          const totals = computeAttendanceTotals(currentDailyMap);
           batch.update(userRef, {
             attendanceDaysList: arrayRemove(dateToApply),
-            attendanceCount: Math.max(0, (m.attendanceCount || currentDays.length) - 1),
+            attendanceCount: updatedDays.length,
+            totalMinutes: totals.totalMinutes,
+            thisYearMinutes: totals.thisYearMinutes,
+            thisWeekMinutes: totals.thisWeekMinutes,
+            lastAttendedDate: getLatestAttendedDate(updatedDays),
             dailyMinutes: currentDailyMap,
             manualAdjustmentNote: `Batch marked absent on ${new Date().toLocaleDateString()}`,
             ...(dateToApply === todayStr ? { todayMinutes: 0 } : {})
@@ -599,15 +651,20 @@ export default function DailyAttendanceReport({
       const currentDailyMap = targetMember.dailyMinutes ? { ...targetMember.dailyMinutes } : {};
 
       if (targetStatus === 'present') {
-        const isNewDay = !currentDays.includes(selectedDate);
-        currentDailyMap[selectedDate] = Number(quickMarkerMinutes) || 60;
+        const minsToSet = Number(quickMarkerMinutes) || 60;
+        const updatedDays = Array.from(new Set([...currentDays, selectedDate]));
+        currentDailyMap[selectedDate] = minsToSet;
+        const totals = computeAttendanceTotals(currentDailyMap);
         await updateDoc(userRef, {
           attendanceDaysList: arrayUnion(selectedDate),
-          lastAttendedDate: selectedDate,
-          attendanceCount: increment(isNewDay ? 1 : 0),
+          lastAttendedDate: getLatestAttendedDate(updatedDays),
+          attendanceCount: updatedDays.length,
+          totalMinutes: totals.totalMinutes,
+          thisYearMinutes: totals.thisYearMinutes,
+          thisWeekMinutes: totals.thisWeekMinutes,
           dailyMinutes: currentDailyMap,
           manualAdjustmentNote: `Quick inline marked present on ${new Date().toLocaleDateString()}`,
-          ...(selectedDate === todayStr ? { todayMinutes: Number(quickMarkerMinutes) || 60 } : {})
+          ...(selectedDate === todayStr ? { todayMinutes: minsToSet } : {})
         });
 
         // Also sync participant log
@@ -615,16 +672,16 @@ export default function DailyAttendanceReport({
         if (existingLog && existingLog.id) {
           await updateDoc(doc(db, 'zoom_participant_logs', existingLog.id), {
             status: 'present',
-            durationMinutes: Number(quickMarkerMinutes) || 60
+            durationMinutes: minsToSet
           });
         } else {
           const newLogRef = doc(collection(db, 'zoom_participant_logs'));
           await setDoc(newLogRef, {
             sessionId: `manual-${selectedDate}`,
             sessionTitle: 'Daily Online Prayer Meeting',
-            name: targetMember.displayName || targetMember.email || 'Member',
+            name: targetMember.zoomName || targetMember.displayName || targetMember.email || 'Member',
             email: targetMember.email || '',
-            durationMinutes: Number(quickMarkerMinutes) || 60,
+            durationMinutes: minsToSet,
             date: selectedDate,
             isMember: true,
             memberUid: quickMarkerMemberId,
@@ -635,12 +692,18 @@ export default function DailyAttendanceReport({
           });
         }
 
-        setManualModalSuccessBanner(`Quick marked ${targetMember.displayName || 'Member'} as PRESENT (${quickMarkerMinutes}m) for ${selectedDate}!`);
+        setManualModalSuccessBanner(`Quick marked ${targetMember.zoomName || targetMember.displayName || 'Member'} as PRESENT (${minsToSet}m) for ${selectedDate}!`);
       } else {
         delete currentDailyMap[selectedDate];
+        const updatedDays = currentDays.filter(d => d !== selectedDate);
+        const totals = computeAttendanceTotals(currentDailyMap);
         await updateDoc(userRef, {
           attendanceDaysList: arrayRemove(selectedDate),
-          attendanceCount: Math.max(0, (targetMember.attendanceCount || currentDays.length) - 1),
+          attendanceCount: updatedDays.length,
+          totalMinutes: totals.totalMinutes,
+          thisYearMinutes: totals.thisYearMinutes,
+          thisWeekMinutes: totals.thisWeekMinutes,
+          lastAttendedDate: getLatestAttendedDate(updatedDays),
           dailyMinutes: currentDailyMap,
           manualAdjustmentNote: `Quick inline marked absent on ${new Date().toLocaleDateString()}`,
           ...(selectedDate === todayStr ? { todayMinutes: 0 } : {})
@@ -726,7 +789,11 @@ export default function DailyAttendanceReport({
   // Generate WhatsApp formatted report group by group: Present first (A-Z) then Absent (A-Z), lastly Unregistered attendees
   const generateWhatsAppReportText = (groupToGenerate = selectedGroup) => {
     const reportData = getProcessedRosterForGroup(groupToGenerate, selectedDate);
-    const groupLabel = groupToGenerate === 'all' ? 'All Prayer Groups' : groupToGenerate;
+    const groupLabel = groupToGenerate === 'all'
+      ? 'All Prayer Groups'
+      : groupToGenerate === 'unregistered'
+        ? 'Unregistered Guests'
+        : groupToGenerate;
 
     const lines: string[] = [];
     lines.push(`🔥 *LIGHTUP PRAYER ALTAR — DAILY ATTENDANCE REPORT*`);
@@ -1281,8 +1348,33 @@ export default function DailyAttendanceReport({
                       : "bg-gray-100 hover:bg-gray-200 text-gray-500"
                   )}
                 >
-                  Unassigned ({members.filter(m => getMemberWhatsAppCommunity(m) === 'Unassigned').length})
+                  Unassigned Members ({members.filter(m => getMemberWhatsAppCommunity(m) === 'Unassigned').length})
                 </button>
+              )}
+
+              {validGuestLogsList.length > 0 && (
+                <>
+                  <button
+                    onClick={() => setSelectedGroup('unregistered')}
+                    className={cn(
+                      "px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer border",
+                      selectedGroup === 'unregistered'
+                        ? "bg-amber-600 text-white border-amber-600 font-black shadow-sm"
+                        : "bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200"
+                    )}
+                  >
+                    Unregistered Guests ({validGuestLogsList.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowDeleteAllGuestsModal(true)}
+                    className="px-3.5 py-2 rounded-xl text-xs font-black uppercase tracking-wider bg-rose-600 hover:bg-rose-700 text-white transition-all cursor-pointer flex items-center space-x-1.5 shadow-sm"
+                    title={`Delete all ${validGuestLogsList.length} unregistered guest entries for ${selectedDate}`}
+                  >
+                    <Trash2 size={13} />
+                    <span>Delete All Guests ({validGuestLogsList.length})</span>
+                  </button>
+                </>
               )}
             </div>
           </div>
@@ -1294,11 +1386,30 @@ export default function DailyAttendanceReport({
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-sm space-y-1">
                   <div className="flex justify-between items-center text-gray-400">
-                    <p className="text-[10px] font-black uppercase tracking-widest">Total In Group</p>
+                    <p className="text-[10px] font-black uppercase tracking-widest">
+                      {selectedGroup === 'unregistered' ? 'Unregistered Guests' : 'Total In Group'}
+                    </p>
                     <Users size={16} className="text-[#1A1F3C]" />
                   </div>
                   <p className="text-3xl font-black text-[#1A1F3C]">{activeReport.total}</p>
-                  <p className="text-xs text-gray-400 font-medium">{selectedGroup === 'all' ? 'All Registered Members' : selectedGroup}</p>
+                  <p className="text-xs text-gray-400 font-medium">
+                    {selectedGroup === 'all'
+                      ? 'All Registered Members'
+                      : selectedGroup === 'unregistered'
+                        ? 'Guests not on member roster'
+                        : selectedGroup === 'Unassigned'
+                          ? 'Registered, no group assigned'
+                          : selectedGroup}
+                  </p>
+                  {selectedGroup === 'all' && activeReport.unregisteredCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedGroup('unregistered')}
+                      className="text-[11px] font-bold text-amber-700 hover:underline cursor-pointer pt-0.5 block"
+                    >
+                      + {activeReport.unregisteredCount} unregistered guest{activeReport.unregisteredCount === 1 ? '' : 's'}
+                    </button>
+                  )}
                 </div>
 
                 <div className="bg-emerald-50/70 border border-emerald-200/70 p-5 rounded-2xl shadow-sm space-y-1">
@@ -1310,7 +1421,16 @@ export default function DailyAttendanceReport({
                     <p className="text-3xl font-black text-emerald-700">{activeReport.presentCount}</p>
                     <span className="text-xs font-bold text-emerald-600">({activeReport.attendanceRate}%)</span>
                   </div>
-                  <p className="text-xs text-emerald-600/80 font-medium">Sorted alphabetically first</p>
+                  <p className="text-xs text-emerald-600/80 font-medium">
+                    {selectedGroup === 'unregistered'
+                      ? 'Unregistered Zoom attendees'
+                      : 'Registered members (A–Z first)'}
+                  </p>
+                  {selectedGroup === 'all' && activeReport.unregisteredCount > 0 && (
+                    <p className="text-[11px] font-bold text-emerald-800/80">
+                      + {activeReport.unregisteredCount} guest{activeReport.unregisteredCount === 1 ? '' : 's'} also attended
+                    </p>
+                  )}
                 </div>
 
                 <div className="bg-rose-50/70 border border-rose-200/70 p-5 rounded-2xl shadow-sm space-y-1">
@@ -2186,6 +2306,45 @@ export default function DailyAttendanceReport({
             if (onRefreshMembers) onRefreshMembers();
           }}
         />
+      )}
+
+      {/* Confirmation Modal: Delete All Unregistered Guest Logs for Selected Date */}
+      {showDeleteAllGuestsModal && (
+        <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-[#1A1F3C]/70 backdrop-blur-sm">
+          <div className="bg-white rounded-3xl shadow-2xl max-w-md w-full p-6 sm:p-7 space-y-5 border border-gray-100">
+            <div className="flex items-start space-x-3">
+              <div className="w-11 h-11 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
+                <AlertCircle size={22} />
+              </div>
+              <div className="space-y-1">
+                <h3 className="text-lg font-black text-[#1A1F3C]">Delete All Unregistered Guests?</h3>
+                <p className="text-xs text-gray-600 leading-relaxed">
+                  This will permanently delete all <strong>{validGuestLogsList.length}</strong> unregistered guest Zoom attendance log{validGuestLogsList.length === 1 ? '' : 's'} for <strong>{selectedDate}</strong>. Registered members will not be affected.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={isDeletingAllGuests}
+                onClick={() => setShowDeleteAllGuestsModal(false)}
+                className="px-4 py-2.5 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-black uppercase tracking-wider cursor-pointer disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isDeletingAllGuests}
+                onClick={handleDeleteAllUnregisteredGuests}
+                className="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black uppercase tracking-wider flex items-center space-x-1.5 cursor-pointer disabled:opacity-50 shadow-md"
+              >
+                <Trash2 size={14} className={isDeletingAllGuests ? 'animate-spin' : ''} />
+                <span>{isDeletingAllGuests ? 'Deleting...' : 'Delete All'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

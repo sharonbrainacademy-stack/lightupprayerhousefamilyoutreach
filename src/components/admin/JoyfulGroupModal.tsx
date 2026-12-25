@@ -121,8 +121,8 @@ export default function JoyfulGroupModal({
         if (existing) {
           const userRef = doc(db, 'users', existing.uid);
           batch.update(userRef, {
-            whatsappCommunity: "Joyful Group (Abuja)",
-            whatsappGroupName: "Joyful Group (Abuja)",
+            whatsappCommunity: "Joyful Group (Abuja 1)",
+            whatsappGroupName: "Joyful Group (Abuja 1)",
             phone: existing.phone || m.phone,
             lastActiveAt: new Date().toISOString()
           });
@@ -134,8 +134,8 @@ export default function JoyfulGroupModal({
             phone: m.phone,
             email: m.email || '',
             role: 'member',
-            whatsappCommunity: "Joyful Group (Abuja)",
-            whatsappGroupName: "Joyful Group (Abuja)",
+            whatsappCommunity: "Joyful Group (Abuja 1)",
+            whatsappGroupName: "Joyful Group (Abuja 1)",
             whatsappGroup: m.phone,
             attendanceCount: 0,
             attendanceDaysList: [],
@@ -181,7 +181,7 @@ export default function JoyfulGroupModal({
                 </span>
               </div>
               <p className="text-gray-300 text-xs mt-0.5">
-                Official Cleaned Roster: Joyful Group (Abuja) • {JOYFUL_GROUP_MEMBERS.length} Verified Records
+                Official Cleaned Roster: Joyful Group (Abuja 1) • {JOYFUL_GROUP_MEMBERS.length} Verified Records
               </p>
             </div>
           </div>
@@ -338,7 +338,7 @@ export default function JoyfulGroupModal({
                     <td className="p-3 text-right">
                       {waDigits.length >= 7 && (
                         <a
-                          href={`https://wa.me/${waDigits}?text=${encodeURIComponent(`Praise God ${m.displayName}, welcome to Joyful Group (Abuja) in Light Up Prayer House!`)}`}
+                          href={`https://wa.me/${waDigits}?text=${encodeURIComponent(`Praise God ${m.displayName}, welcome to Joyful Group (Abuja 1) in Light Up Prayer House!`)}`}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="inline-flex items-center space-x-1 px-2.5 py-1 bg-[#25D366]/15 hover:bg-[#25D366] text-[#128C7E] hover:text-white rounded-lg text-[10px] font-black transition-all"
