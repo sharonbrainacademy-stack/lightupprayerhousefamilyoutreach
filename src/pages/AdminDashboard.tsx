@@ -51,7 +51,6 @@ import AdminStaffManagementTab from '../components/admin/AdminStaffManagementTab
 import AdminBooksTab from '../components/admin/AdminBooksTab';
 import EstherGroupModal from '../components/admin/EstherGroupModal';
 import JoyfulGroupModal from '../components/admin/JoyfulGroupModal';
-import { JOYFUL_GROUP_MEMBERS } from '../data/joyfulGroupMembers';
 import { 
   SermonItem, 
   DEFAULT_SERMONS, 
@@ -2277,6 +2276,16 @@ export default function AdminDashboard() {
     return Array.from(set);
   }, [members]);
 
+  // Live database counts for quick-access prayer group buttons
+  const estherLiveCount = useMemo(
+    () => members.filter(m => getMemberWhatsAppCommunity(m).toLowerCase().includes('esther')).length,
+    [members]
+  );
+  const joyfulLiveCount = useMemo(
+    () => members.filter(m => getMemberWhatsAppCommunity(m).toLowerCase().includes('joyful')).length,
+    [members]
+  );
+
   // Export CSV function: Exact report of member attendance matching Daily Attendance Report
   // (respects today's manual/reversed_absent logs, ignores stale todayMinutes, includes unregistered guests last)
   const handleExportCSV = async () => {
@@ -3215,19 +3224,19 @@ export default function AdminDashboard() {
                   <button
                     onClick={() => setShowEstherGroupModal(true)}
                     className="flex items-center justify-center space-x-2 px-4 py-3 bg-gradient-to-r from-purple-800 to-indigo-900 hover:from-purple-900 hover:to-indigo-950 text-white rounded-xl font-black uppercase tracking-wider text-xs shadow-md shadow-purple-900/30 transition-all cursor-pointer border border-purple-400/40"
-                    title="View & manage 122 registered Esther Group members"
+                    title={`View & manage Esther Group members (${estherLiveCount} in live database)`}
                   >
                     <Users size={16} className="text-amber-300" />
-                    <span>Esther Group (122)</span>
+                    <span>Esther Group ({estherLiveCount})</span>
                   </button>
 
                   <button
                     onClick={() => setShowJoyfulGroupModal(true)}
                     className="flex items-center justify-center space-x-2 px-4 py-3 bg-gradient-to-r from-amber-600 to-amber-700 hover:from-amber-700 hover:to-amber-800 text-white rounded-xl font-black uppercase tracking-wider text-xs shadow-md shadow-amber-700/30 transition-all cursor-pointer border border-amber-400/40"
-                    title={`View & manage ${JOYFUL_GROUP_MEMBERS.length} Joyful Group (Abuja 1) members`}
+                    title={`View & manage Joyful Group (Abuja 1) members (${joyfulLiveCount} in live database)`}
                   >
                     <Users size={16} className="text-amber-200" />
-                    <span>Joyful Group (Abuja 1) ({JOYFUL_GROUP_MEMBERS.length})</span>
+                    <span>Joyful Group (Abuja 1) ({joyfulLiveCount})</span>
                   </button>
 
                   <button
