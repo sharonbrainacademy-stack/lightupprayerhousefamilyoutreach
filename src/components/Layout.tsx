@@ -13,6 +13,7 @@ import { useZoomSession } from '../lib/ZoomContext';
 import { motion, AnimatePresence } from 'motion/react';
 import { InstallAppModal } from './InstallAppModal';
 import { DonationModal } from './DonationModal';
+import { BroadcastBanner } from './BroadcastBanner';
 
 const navItems = [
   { name: 'Home', path: '/' },
@@ -544,6 +545,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
         </div>
       )}
       <Navbar />
+      <BroadcastBanner />
       <main className="flex-grow">
         {children}
       </main>

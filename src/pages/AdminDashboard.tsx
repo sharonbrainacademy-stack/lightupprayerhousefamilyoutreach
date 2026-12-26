@@ -15,7 +15,7 @@ import {
   Smartphone, Wifi, Send, Zap, Image as ImageIcon, Upload, Palette, Sparkles,
   UserPlus, FileSpreadsheet, HandHeart, Eye, EyeOff, ImagePlus,
   Key, Lock, ClipboardCheck, UserCheck, HeartHandshake, XCircle,
-  CopyX, GitMerge, Layers, AlertCircle, CheckCheck, Database, Activity
+  CopyX, GitMerge, Layers, AlertCircle, CheckCheck, Database, Activity, Megaphone
 } from 'lucide-react';
 import { collection, onSnapshot, doc, updateDoc, setDoc, addDoc, deleteDoc, serverTimestamp, getDocs, writeBatch, arrayUnion, arrayRemove, increment, query, where } from 'firebase/firestore';
 import { useAuth, SUPER_ADMIN_EMAILS } from '../lib/auth';
@@ -26,6 +26,7 @@ import { UserProfile, WeeklyTheme, ProgramItem } from '../types';
 import { cn } from '../lib/utils';
 import { handleFirestoreError, OperationType } from '../lib/firestore-errors';
 import { isProgramExpired } from '../lib/programs';
+import { formatPhoneForWhatsApp } from '../lib/followup';
 import { 
   getWhatsAppConfig, 
   updateWhatsAppConfig, 
@@ -49,6 +50,7 @@ import FlyerModal, { FlyerModalData } from '../components/FlyerModal';
 import AdminOutreachTab from '../components/admin/AdminOutreachTab';
 import AdminStaffManagementTab from '../components/admin/AdminStaffManagementTab';
 import ActivityLogTab from '../components/admin/ActivityLogTab';
+import AdminBroadcastTab from '../components/admin/AdminBroadcastTab';
 import AdminBooksTab from '../components/admin/AdminBooksTab';
 import { logActivity } from '../lib/activityLog';
 import EstherGroupModal from '../components/admin/EstherGroupModal';
@@ -83,7 +85,7 @@ import {
   isImageDataUrlSafeForFirestore 
 } from '../lib/image-utils';
 
-type AdminTab = 'overview' | 'members' | 'attendance-reports' | 'zoom-sync' | 'guests' | 'activity-log' | 'whatsapp' | 'themes' | 'programs' | 'books' | 'media' | 'outreach' | 'moderation' | 'admins' | 'branding';
+type AdminTab = 'overview' | 'members' | 'attendance-reports' | 'zoom-sync' | 'guests' | 'activity-log' | 'broadcast' | 'whatsapp' | 'themes' | 'programs' | 'books' | 'media' | 'outreach' | 'moderation' | 'admins' | 'branding';
 
 interface GuestAttendanceRecord {
   id: string;
@@ -1834,10 +1836,12 @@ export default function AdminDashboard() {
   const handleUpdateMemberCommunity = async (targetUid: string, newCommunity: string) => {
     try {
       const target = members.find(m => m.uid === targetUid);
+      const isGlobal = /global|international/i.test(newCommunity || '');
       await updateDoc(doc(db, 'users', targetUid), {
         whatsappCommunity: newCommunity,
         whatsappGroupName: newCommunity,
-        whatsappGroup: newCommunity
+        whatsappGroup: newCommunity,
+        country: isGlobal ? 'International' : 'Nigeria'
       });
       recordStaffAction(
         'Changed Member Community',
@@ -2987,6 +2991,7 @@ export default function AdminDashboard() {
     { id: 'zoom-sync', name: 'Daily Prayer Attendance (Zoom & WhatsApp)', icon: CheckCircle2 },
     { id: 'attendance-reports', name: 'Attendance Hub & Roster', icon: ClipboardCheck },
     { id: 'activity-log', name: 'Activity Log', icon: Activity },
+    { id: 'broadcast', name: 'Send Message', icon: Megaphone },
     { id: 'guests', name: 'Guest / Unregistered Zoom Logs', icon: Video },
     { id: 'whatsapp', name: 'WhatsApp Tracking', icon: MessageCircle },
     { id: 'branding', name: 'Logo & Branding', icon: Palette },
@@ -3466,6 +3471,16 @@ export default function AdminDashboard() {
                   >
                     <Activity size={16} />
                     <span>Activity Log</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('broadcast')}
+                    className="flex items-center justify-center space-x-2 px-4 py-3 bg-[#F26522] hover:bg-[#d9561a] text-white rounded-xl font-black uppercase tracking-wider text-xs shadow-md shadow-[#F26522]/25 transition-all cursor-pointer border border-[#F26522]"
+                    title="Send a custom announcement or WhatsApp message to all members"
+                  >
+                    <Megaphone size={16} />
+                    <span>Send Message</span>
                   </button>
 
                   <button 
@@ -3984,18 +3999,22 @@ export default function AdminDashboard() {
                                             )}
                                           </button>
 
-                                          {cleanDigits.length >= 7 && (
-                                            <a
-                                              href={`https://wa.me/${cleanDigits}?text=${encodeURIComponent(`Praise God ${m.displayName || 'beloved'}, welcome to Light Up Prayer House! You are registered in ${memberCommunity}. We are adding you to the official WhatsApp prayer cell.`)}`}
-                                              target="_blank"
-                                              rel="noopener noreferrer"
-                                              className="inline-flex items-center space-x-1 px-1.5 py-0.5 bg-[#25D366]/15 hover:bg-[#25D366] text-[#128C7E] hover:text-white rounded text-[9px] font-black transition-all"
-                                              title="Message / Add on WhatsApp"
-                                            >
-                                              <MessageCircle size={9} />
-                                              <span>Add on WhatsApp</span>
-                                            </a>
-                                          )}
+                                          {(() => {
+                                            const waDigits = formatPhoneForWhatsApp(rawPhone);
+                                            if (waDigits.length < 7) return null;
+                                            return (
+                                              <a
+                                                href={`https://wa.me/${waDigits}?text=${encodeURIComponent(`Praise God ${m.displayName || 'beloved'}, welcome to Light Up Prayer House! You are registered in ${memberCommunity}. We are adding you to the official WhatsApp prayer cell.`)}`}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                className="inline-flex items-center space-x-1 px-1.5 py-0.5 bg-[#25D366]/15 hover:bg-[#25D366] text-[#128C7E] hover:text-white rounded text-[9px] font-black transition-all"
+                                                title={`Message / Add on WhatsApp (+${waDigits})`}
+                                              >
+                                                <MessageCircle size={9} />
+                                                <span>Add on WhatsApp</span>
+                                              </a>
+                                            );
+                                          })()}
                                         </div>
                                       );
                                     })()}
@@ -4072,7 +4091,7 @@ export default function AdminDashboard() {
                                 </span>
                               </td>
                               <td className="p-5 font-medium text-gray-500 text-xs">
-                                {m.country || 'International'}
+                                {/global|international/i.test(memberCommunity) ? 'International' : 'Nigeria'}
                               </td>
                               <td className="p-5 text-right">
                                 <div className="flex items-center justify-end space-x-2">
@@ -7251,6 +7270,16 @@ export default function AdminDashboard() {
           {/* NEW MEMBERS & STAFF ACTIVITY LOG TAB */}
           {activeTab === 'activity-log' && (
             <ActivityLogTab members={members} isSuperAdmin={isSuperAdmin} />
+          )}
+
+          {/* BROADCAST / SEND CUSTOM MESSAGE TO MEMBERS TAB */}
+          {activeTab === 'broadcast' && (
+            <AdminBroadcastTab
+              members={members}
+              communityOptions={dynamicCommunityOptions}
+              senderName={profile?.displayName || user?.email || 'Admin'}
+              onLogAction={recordStaffAction}
+            />
           )}
 
           {/* Delete All Members Typed Confirmation Modal */}

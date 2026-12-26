@@ -296,11 +296,19 @@ export function formatFollowUpMessage(template: string, name: string, dateStr: s
  */
 export function formatPhoneForWhatsApp(phone: string): string {
   if (!phone) return '';
-  let clean = phone.replace(/[^\d+]/g, '');
-  let full = clean.startsWith('+') ? clean.substring(1) : clean;
-  // Default Nigeria prefix if 080... (11 digits starting with 0)
-  if (full.startsWith('0') && full.length === 11) {
-    full = '234' + full.substring(1);
+  const digitsOnly = phone.replace(/\D/g, '');
+  if (!digitsOnly) return '';
+  // Strip duplicate trunk 0 after Nigerian country code (e.g. 23408012345678 -> 2348012345678)
+  if (digitsOnly.startsWith('2340') && digitsOnly.length === 14) {
+    return '234' + digitsOnly.substring(4);
   }
-  return full;
+  // Default Nigeria prefix if 080... / 090... / 070... (11 digits starting with 0)
+  if (digitsOnly.startsWith('0') && digitsOnly.length === 11) {
+    return '234' + digitsOnly.substring(1);
+  }
+  // Handle 10-digit Nigerian mobile number without leading 0 (e.g. 8012345678)
+  if (/^[789]\d{9}$/.test(digitsOnly)) {
+    return '234' + digitsOnly;
+  }
+  return digitsOnly;
 }

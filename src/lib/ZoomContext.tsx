@@ -157,6 +157,8 @@ export function ZoomProvider({ children }: { children: React.ReactNode }) {
       return { success: false, error: 'Please select your Prayer Group / Community.' };
     }
 
+    const isGlobalCommunity = /global|international/i.test(cleanCommunity);
+    const derivedCountry = isGlobalCommunity ? 'International' : 'Nigeria';
     const nowIso = new Date().toISOString();
     const memberObj = {
       displayName: cleanZoomName,
@@ -164,6 +166,7 @@ export function ZoomProvider({ children }: { children: React.ReactNode }) {
       whatsappName: cleanWhatsappName,
       email: '',
       phone: cleanPhone,
+      country: derivedCountry,
       timezone: cleanTimezone,
       whatsappCommunity: cleanCommunity,
       whatsappGroupName: cleanCommunity,
@@ -203,6 +206,7 @@ export function ZoomProvider({ children }: { children: React.ReactNode }) {
             zoomName: cleanZoomName,
             whatsappName: cleanWhatsappName,
             phone: cleanPhone || existingSnap.data().phone || '',
+            country: derivedCountry,
             timezone: cleanTimezone,
             whatsappCommunity: cleanCommunity,
             whatsappGroupName: cleanCommunity,
