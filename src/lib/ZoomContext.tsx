@@ -8,6 +8,7 @@ import { doc, onSnapshot, setDoc, updateDoc, serverTimestamp, getDoc } from 'fir
 import { db } from './firebase';
 import { useAuth } from './auth';
 import { markAttendanceForToday, getTodayDateString } from './attendance';
+import { logActivity } from './activityLog';
 import { JoinPrayerModal } from '../components/JoinPrayerModal';
 
 export const ZOOM_MEETING_URL = "https://us06web.zoom.us/j/88218305077?pwd=S8eJdfwpKQfZNhBkJPfOkJBoaIoHmg.1";
@@ -209,6 +210,13 @@ export function ZoomProvider({ children }: { children: React.ReactNode }) {
             isRegistered: true,
             updatedAt: serverTimestamp(),
           });
+          void logActivity({
+            category: 'member_signup',
+            action: 'Member Updated Registration',
+            actorName: cleanZoomName,
+            community: cleanCommunity,
+            details: `WA: ${cleanWhatsappName} • Phone: ${cleanPhone}`,
+          });
         } else {
           await setDoc(existingRef, {
             ...memberObj,
@@ -220,6 +228,13 @@ export function ZoomProvider({ children }: { children: React.ReactNode }) {
             todayMinutes: 0,
             totalMinutes: 0,
           }, { merge: true });
+          void logActivity({
+            category: 'member_signup',
+            action: 'New Member Registered',
+            actorName: cleanZoomName,
+            community: cleanCommunity,
+            details: `WA: ${cleanWhatsappName} • Phone: ${cleanPhone}`,
+          });
         }
       }
 

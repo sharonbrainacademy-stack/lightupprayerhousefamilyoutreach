@@ -378,9 +378,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         joinedAt: new Date().toISOString(),
       };
 
-      // Save to Firestore if available
+      // Save to Firestore if available (preserve original joinedAt on repeat logins)
       try {
-        await setDoc(doc(db, 'users', uid), customProfile, { merge: true });
+        const userRef = doc(db, 'users', uid);
+        const existingSnap = await getDoc(userRef);
+        if (existingSnap.exists()) {
+          const { joinedAt: _omitJoinedAt, ...updatePayload } = customProfile;
+          await setDoc(userRef, updatePayload, { merge: true });
+        } else {
+          await setDoc(userRef, customProfile, { merge: true });
+        }
       } catch (fsErr) {
         console.warn('Firestore user profile sync note:', fsErr);
       }

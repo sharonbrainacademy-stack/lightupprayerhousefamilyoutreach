@@ -187,6 +187,23 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["title", "author", "description"]
+    },
+    "ActivityLog": {
+      "title": "Activity Log Entry",
+      "description": "Audit trail for new member registrations and staff actions in the admin portal",
+      "type": "object",
+      "properties": {
+        "category": { "type": "string", "enum": ["member_signup", "staff_action"] },
+        "action": { "type": "string", "maxLength": 100 },
+        "actorName": { "type": "string", "maxLength": 120 },
+        "actorEmail": { "type": "string", "maxLength": 160 },
+        "actorRole": { "type": "string", "maxLength": 40 },
+        "targetName": { "type": "string", "maxLength": 160 },
+        "details": { "type": "string", "maxLength": 400 },
+        "community": { "type": "string", "maxLength": 120 },
+        "createdAtIso": { "type": "string", "format": "date-time" }
+      },
+      "required": ["category", "action", "actorName", "createdAtIso"]
     }
   },
   "firestore": {
@@ -239,6 +256,10 @@
     },
     "admin_passwords": {
       "description": "Custom per-administrator password credentials"
+    },
+    "activity_logs": {
+      "schema": "ActivityLog",
+      "description": "Audit logs of new member sign-ups and admin/staff actions"
     }
   }
 }

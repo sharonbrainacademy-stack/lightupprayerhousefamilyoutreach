@@ -117,6 +117,17 @@ service cloud.firestore {
       allow read, write: if true;
     }
     
+    match /activity_logs/{logId} {
+      allow read, delete: if true;
+      allow create: if request.resource.data.category in ['member_signup', 'staff_action'] &&
+                       request.resource.data.action is string &&
+                       request.resource.data.action.size() <= 100 &&
+                       request.resource.data.actorName is string &&
+                       request.resource.data.actorName.size() <= 120 &&
+                       request.resource.data.createdAtIso is string;
+      allow update: if false;
+    }
+
     match /test/{docId} {
       allow read, write: if true;
     }

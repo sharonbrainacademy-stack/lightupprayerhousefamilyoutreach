@@ -15,7 +15,7 @@ import {
   Smartphone, Wifi, Send, Zap, Image as ImageIcon, Upload, Palette, Sparkles,
   UserPlus, FileSpreadsheet, HandHeart, Eye, EyeOff, ImagePlus,
   Key, Lock, ClipboardCheck, UserCheck, HeartHandshake, XCircle,
-  CopyX, GitMerge, Layers, AlertCircle, CheckCheck, Database
+  CopyX, GitMerge, Layers, AlertCircle, CheckCheck, Database, Activity
 } from 'lucide-react';
 import { collection, onSnapshot, doc, updateDoc, setDoc, addDoc, deleteDoc, serverTimestamp, getDocs, writeBatch, arrayUnion, arrayRemove, increment, query, where } from 'firebase/firestore';
 import { useAuth, SUPER_ADMIN_EMAILS } from '../lib/auth';
@@ -48,7 +48,9 @@ import MembersBackupModal from '../components/admin/MembersBackupModal';
 import FlyerModal, { FlyerModalData } from '../components/FlyerModal';
 import AdminOutreachTab from '../components/admin/AdminOutreachTab';
 import AdminStaffManagementTab from '../components/admin/AdminStaffManagementTab';
+import ActivityLogTab from '../components/admin/ActivityLogTab';
 import AdminBooksTab from '../components/admin/AdminBooksTab';
+import { logActivity } from '../lib/activityLog';
 import EstherGroupModal from '../components/admin/EstherGroupModal';
 import JoyfulGroupModal from '../components/admin/JoyfulGroupModal';
 import { 
@@ -81,7 +83,7 @@ import {
   isImageDataUrlSafeForFirestore 
 } from '../lib/image-utils';
 
-type AdminTab = 'overview' | 'members' | 'attendance-reports' | 'zoom-sync' | 'guests' | 'whatsapp' | 'themes' | 'programs' | 'books' | 'media' | 'outreach' | 'moderation' | 'admins' | 'branding';
+type AdminTab = 'overview' | 'members' | 'attendance-reports' | 'zoom-sync' | 'guests' | 'activity-log' | 'whatsapp' | 'themes' | 'programs' | 'books' | 'media' | 'outreach' | 'moderation' | 'admins' | 'branding';
 
 interface GuestAttendanceRecord {
   id: string;
@@ -171,6 +173,7 @@ export default function AdminDashboard() {
   const [searchQuery, setSearchQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState<string>('all');
   const [communityFilter, setCommunityFilter] = useState<string>('all');
+  const [registeredFromDate, setRegisteredFromDate] = useState<string>('');
   const [activatingAdmin, setActivatingAdmin] = useState(false);
   const [showEstherGroupModal, setShowEstherGroupModal] = useState(false);
   const [showJoyfulGroupModal, setShowJoyfulGroupModal] = useState(false);
@@ -183,6 +186,9 @@ export default function AdminDashboard() {
   const [selectedMemberUids, setSelectedMemberUids] = useState<string[]>([]);
   const [togglingMemberUid, setTogglingMemberUid] = useState<string | null>(null);
   const [deletingMemberUid, setDeletingMemberUid] = useState<string | null>(null);
+  const [showDeleteAllMembersModal, setShowDeleteAllMembersModal] = useState(false);
+  const [deleteAllMembersConfirmText, setDeleteAllMembersConfirmText] = useState('');
+  const [isDeletingAllMembers, setIsDeletingAllMembers] = useState(false);
   const [memberToDelete, setMemberToDelete] = useState<UserProfile | null>(null);
   const [showBulkDeleteModal, setShowBulkDeleteModal] = useState(false);
   const [copiedPhoneUid, setCopiedPhoneUid] = useState<string | null>(null);
@@ -1791,6 +1797,19 @@ export default function AdminDashboard() {
     }
   };
 
+  const recordStaffAction = (action: string, targetName?: string, details?: string, community?: string) => {
+    void logActivity({
+      category: 'staff_action',
+      action,
+      actorName: profile?.displayName || profile?.zoomName || user?.email || 'Admin Staff',
+      actorEmail: user?.email || profile?.email || undefined,
+      actorRole: profile?.role || (isSuperAdmin ? 'super_admin' : 'admin_assistant'),
+      targetName,
+      details,
+      community,
+    });
+  };
+
   // Change user role from admin panel
   const handleUpdateUserRole = async (targetUid: string, newRole: 'member' | 'admin_assistant' | 'super_admin') => {
     if (!isSuperAdmin) {
@@ -1798,7 +1817,13 @@ export default function AdminDashboard() {
       return;
     }
     try {
+      const target = members.find(m => m.uid === targetUid);
       await updateDoc(doc(db, 'users', targetUid), { role: newRole });
+      recordStaffAction(
+        'Updated Member Role',
+        target?.zoomName || target?.displayName || target?.email || targetUid,
+        `Role changed to ${newRole}`
+      );
     } catch (err) {
       console.error('Error updating user role:', err);
       handleFirestoreError(err, OperationType.UPDATE, `users/${targetUid}`);
@@ -1808,11 +1833,18 @@ export default function AdminDashboard() {
   // Change user WhatsApp community from admin panel
   const handleUpdateMemberCommunity = async (targetUid: string, newCommunity: string) => {
     try {
+      const target = members.find(m => m.uid === targetUid);
       await updateDoc(doc(db, 'users', targetUid), {
         whatsappCommunity: newCommunity,
         whatsappGroupName: newCommunity,
         whatsappGroup: newCommunity
       });
+      recordStaffAction(
+        'Changed Member Community',
+        target?.zoomName || target?.displayName || targetUid,
+        `Moved to ${newCommunity || 'Unassigned'}`,
+        newCommunity || undefined
+      );
     } catch (err) {
       console.error('Error updating user WhatsApp community:', err);
       handleFirestoreError(err, OperationType.UPDATE, `users/${targetUid}`);
@@ -1839,6 +1871,11 @@ export default function AdminDashboard() {
           todayMinutes: 0,
           manualAdjustmentNote: `Marked absent on ${new Date().toLocaleDateString()}`
         });
+        recordStaffAction(
+          'Marked Absent',
+          targetMember.zoomName || targetMember.displayName || 'Member',
+          `Date: ${todayDateStr}`
+        );
         setMemberFeedback({
           type: 'success',
           message: `Marked ${targetMember.displayName || 'Member'} as ABSENT for today (${todayDateStr}).`
@@ -1855,6 +1892,11 @@ export default function AdminDashboard() {
           todayMinutes: 60,
           manualAdjustmentNote: `Marked present on ${new Date().toLocaleDateString()}`
         });
+        recordStaffAction(
+          'Marked Present',
+          targetMember.zoomName || targetMember.displayName || 'Member',
+          `Date: ${todayDateStr}`
+        );
         setMemberFeedback({
           type: 'success',
           message: `Marked ${targetMember.displayName || 'Member'} as PRESENT for today (${todayDateStr}).`
@@ -2217,6 +2259,60 @@ export default function AdminDashboard() {
     return map;
   }, [duplicateMemberClusters]);
 
+  const getMemberRegistrationDate = (m: UserProfile): Date | null => {
+    const raw = m.registeredAt ?? m.joinedAt ?? m.createdAt;
+    if (!raw) return null;
+    if (raw instanceof Date) return isNaN(raw.getTime()) ? null : raw;
+    if (typeof raw?.toDate === 'function') {
+      const d = raw.toDate();
+      return d instanceof Date && !isNaN(d.getTime()) ? d : null;
+    }
+    if (typeof raw?.seconds === 'number') {
+      const d = new Date(raw.seconds * 1000);
+      return isNaN(d.getTime()) ? null : d;
+    }
+    if (typeof raw === 'number' || typeof raw === 'string') {
+      const d = new Date(raw);
+      return isNaN(d.getTime()) ? null : d;
+    }
+    return null;
+  };
+
+  const getMemberRegDateStr = (m: UserProfile): string => {
+    const d = getMemberRegistrationDate(m);
+    if (!d) return '';
+    try {
+      return d.toLocaleDateString('en-CA', { timeZone: 'Africa/Lagos' });
+    } catch {
+      return d.toISOString().slice(0, 10);
+    }
+  };
+
+  const formatMemberRegDisplay = (m: UserProfile): { date: string; time: string } | null => {
+    const d = getMemberRegistrationDate(m);
+    if (!d) return null;
+    try {
+      return {
+        date: d.toLocaleDateString('en-US', {
+          month: 'short',
+          day: 'numeric',
+          year: 'numeric',
+          timeZone: 'Africa/Lagos',
+        }),
+        time: d.toLocaleTimeString('en-US', {
+          hour: 'numeric',
+          minute: '2-digit',
+          timeZone: 'Africa/Lagos',
+        }),
+      };
+    } catch {
+      return {
+        date: d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+        time: d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }),
+      };
+    }
+  };
+
   // Filtered members: hide super admins if the viewer is not a Super Admin
   const filteredMembers = members.filter((m) => {
     if (!isSuperAdmin && isUserSuperAdmin(m)) {
@@ -2256,12 +2352,16 @@ export default function AdminDashboard() {
       }
     }
 
-    return matchesSearch && matchesRole && matchesCommunity;
+    let matchesRegDate = true;
+    if (registeredFromDate) {
+      const regDateStr = getMemberRegDateStr(m);
+      matchesRegDate = Boolean(regDateStr && regDateStr >= registeredFromDate);
+    }
+
+    return matchesSearch && matchesRole && matchesCommunity && matchesRegDate;
   });
 
   // Calculate Community Totals
-  const totalCommunityMinutes = members.reduce((acc, m) => acc + (m.totalMinutes || 0), 0);
-  const totalCommunityYearMinutes = members.reduce((acc, m) => acc + (m.thisYearMinutes || m.thisWeekMinutes || 0), 0);
   const totalDaysAttendedAcrossAll = members.reduce((acc, m) => acc + (m.attendanceCount || m.attendanceDaysList?.length || 0), 0);
 
   // Dynamically compute all community options from defaults + any new custom groups in database
@@ -2490,6 +2590,12 @@ export default function AdminDashboard() {
     setDeletingMemberUid(targetMember.uid);
     try {
       await deleteDoc(doc(db, 'users', targetMember.uid));
+      recordStaffAction(
+        'Deleted Member',
+        targetMember.zoomName || targetMember.displayName || targetMember.email || targetMember.uid,
+        `Removed member profile`,
+        getMemberWhatsAppCommunity(targetMember)
+      );
       setSelectedMemberUids(prev => prev.filter(id => id !== targetMember.uid));
       setMemberToDelete(null);
       setMemberFeedback({
@@ -2532,6 +2638,11 @@ export default function AdminDashboard() {
         batch.delete(doc(db, 'users', m.uid));
       });
       await batch.commit();
+      recordStaffAction(
+        'Bulk Deleted Members',
+        `${validToDelete.length} member(s)`,
+        `Deleted ${validToDelete.length} selected member profiles`
+      );
       setSelectedMemberUids([]);
       setShowBulkDeleteModal(false);
       setMemberFeedback({
@@ -2547,6 +2658,74 @@ export default function AdminDashboard() {
       });
     } finally {
       setDeletingMemberUid(null);
+    }
+  };
+
+  // All regular member records that can safely be cleared (strictly excludes admins, staff, master accounts & self)
+  const deletableMembersList = useMemo(() => {
+    return members.filter(m => {
+      if (isAccountProtected(m)) return false;
+      if (user && m.uid === user.uid) return false;
+      if (m.role === 'super_admin' || m.role === 'admin_assistant') return false;
+      if (typeof m.uid === 'string' && m.uid.startsWith('admin-master-')) return false;
+      if ((m as any).isPreAssignedAdmin) return false;
+      return true;
+    });
+  }, [members, user]);
+
+  const handleDeleteAllMembers = async () => {
+    if (!isSuperAdmin) {
+      setMemberFeedback({
+        type: 'error',
+        message: 'Only Super Admins can delete all member records.'
+      });
+      return;
+    }
+    if (deleteAllMembersConfirmText.trim().toUpperCase() !== 'DELETE ALL') {
+      return;
+    }
+
+    const targets = [...deletableMembersList];
+    if (targets.length === 0) {
+      setShowDeleteAllMembersModal(false);
+      setDeleteAllMembersConfirmText('');
+      setMemberFeedback({
+        type: 'success',
+        message: 'There are no member records to delete. Admin and staff accounts remain protected.'
+      });
+      return;
+    }
+
+    setIsDeletingAllMembers(true);
+    try {
+      const CHUNK_SIZE = 400;
+      for (let i = 0; i < targets.length; i += CHUNK_SIZE) {
+        const chunk = targets.slice(i, i + CHUNK_SIZE);
+        const batch = writeBatch(db);
+        chunk.forEach(m => batch.delete(doc(db, 'users', m.uid)));
+        await batch.commit();
+      }
+      recordStaffAction(
+        'Cleared All Members',
+        `${targets.length} member(s)`,
+        'Deleted all regular member records to start a fresh roster (admin/staff accounts protected)'
+      );
+      setSelectedMemberUids([]);
+      setShowDeleteAllMembersModal(false);
+      setDeleteAllMembersConfirmText('');
+      setMemberFeedback({
+        type: 'success',
+        message: `Deleted ${targets.length} member record${targets.length === 1 ? '' : 's'}. Admin and staff accounts were kept safe.`
+      });
+      setTimeout(() => setMemberFeedback(null), 6000);
+    } catch (err: any) {
+      console.error('Error deleting all members:', err);
+      setMemberFeedback({
+        type: 'error',
+        message: `Failed to delete all members: ${err?.message || 'Database error'}`
+      });
+    } finally {
+      setIsDeletingAllMembers(false);
     }
   };
 
@@ -2570,6 +2749,11 @@ export default function AdminDashboard() {
     setDuplicateActionLoading(targetMember.uid);
     try {
       await deleteDoc(doc(db, 'users', targetMember.uid));
+      recordStaffAction(
+        'Deleted Duplicate Member',
+        targetMember.zoomName || targetMember.displayName || targetMember.email || targetMember.uid,
+        'Removed duplicate member record'
+      );
       setSelectedMemberUids(prev => prev.filter(id => id !== targetMember.uid));
       setMemberFeedback({
         type: 'success',
@@ -2729,6 +2913,11 @@ export default function AdminDashboard() {
         await batch.commit();
       }
       setShowDeleteAllGuestRecordsModal(false);
+      recordStaffAction(
+        'Cleared All Guest Records',
+        `${docs.length} guest record(s)`,
+        'Removed all guest attendance history records'
+      );
       setGuestDeleteFeedback(`Deleted all ${docs.length} guest attendance record${docs.length === 1 ? '' : 's'}.`);
       setTimeout(() => setGuestDeleteFeedback(null), 6000);
     } catch (err: any) {
@@ -2797,6 +2986,7 @@ export default function AdminDashboard() {
     { id: 'members', name: 'Members & Attendance', icon: Users },
     { id: 'zoom-sync', name: 'Daily Prayer Attendance (Zoom & WhatsApp)', icon: CheckCircle2 },
     { id: 'attendance-reports', name: 'Attendance Hub & Roster', icon: ClipboardCheck },
+    { id: 'activity-log', name: 'Activity Log', icon: Activity },
     { id: 'guests', name: 'Guest / Unregistered Zoom Logs', icon: Video },
     { id: 'whatsapp', name: 'WhatsApp Tracking', icon: MessageCircle },
     { id: 'branding', name: 'Logo & Branding', icon: Palette },
@@ -3268,6 +3458,16 @@ export default function AdminDashboard() {
                     <span>Backup & Restore</span>
                   </button>
 
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('activity-log')}
+                    className="flex items-center justify-center space-x-2 px-4 py-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-black uppercase tracking-wider text-xs shadow-md shadow-indigo-600/20 transition-all cursor-pointer border border-indigo-500"
+                    title="View new member sign-ups and staff activity log"
+                  >
+                    <Activity size={16} />
+                    <span>Activity Log</span>
+                  </button>
+
                   <button 
                     onClick={handleExportCSV}
                     disabled={filteredMembers.length === 0}
@@ -3277,33 +3477,33 @@ export default function AdminDashboard() {
                     <Download size={16} />
                     <span>Export CSV</span>
                   </button>
+
+                  {isSuperAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDeleteAllMembersConfirmText('');
+                        setShowDeleteAllMembersModal(true);
+                      }}
+                      disabled={deletableMembersList.length === 0 || isDeletingAllMembers}
+                      className="flex items-center justify-center space-x-2 px-4 py-3 bg-rose-700 hover:bg-rose-800 text-white rounded-xl font-black uppercase tracking-wider text-xs shadow-md shadow-rose-700/25 transition-all disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer border border-rose-500"
+                      title={`Delete all ${deletableMembersList.length} member records to start a fresh roster (protects admin & staff accounts)`}
+                    >
+                      <Trash2 size={16} />
+                      <span>Delete All Members</span>
+                    </button>
+                  )}
                 </div>
               </div>
 
               {/* Attendance Community Metrics */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-6">
+              <div className="grid grid-cols-1 sm:grid-cols-2 max-w-2xl gap-6">
                 <div className="bg-white p-6 rounded-3xl border border-gray-100 shadow-sm space-y-1">
                   <div className="flex justify-between items-center text-gray-400">
                     <p className="text-[10px] font-black uppercase tracking-widest">Total Members</p>
                     <Users size={18} className="text-[#F26522]" />
                   </div>
                   <p className="text-3xl font-black text-[#1A1F3C]">{members.length}</p>
-                </div>
-
-                <div className="bg-white p-6 rounded-3xl border border-gray-100 shadow-sm space-y-1">
-                  <div className="flex justify-between items-center text-gray-400">
-                    <p className="text-[10px] font-black uppercase tracking-widest">This Year Prayer</p>
-                    <Clock size={18} className="text-blue-600" />
-                  </div>
-                  <p className="text-3xl font-black text-blue-600">{formatMinutesToHours(totalCommunityYearMinutes)}</p>
-                </div>
-
-                <div className="bg-white p-6 rounded-3xl border border-gray-100 shadow-sm space-y-1">
-                  <div className="flex justify-between items-center text-gray-400">
-                    <p className="text-[10px] font-black uppercase tracking-widest">Cumulative Prayer</p>
-                    <Flame size={18} className="text-[#F26522]" />
-                  </div>
-                  <p className="text-3xl font-black text-[#1A1F3C]">{formatMinutesToHours(totalCommunityMinutes)}</p>
                 </div>
               </div>
 
@@ -3573,6 +3773,31 @@ export default function AdminDashboard() {
                     {isSuperAdmin && <option value="super_admin">Super Admin</option>}
                     <option value="admin_assistant">Admin Assistant</option>
                   </select>
+                  <div className="flex items-center gap-1.5 bg-indigo-50 border border-indigo-200 rounded-xl px-3 py-1.5">
+                    <Calendar size={13} className="text-indigo-600 shrink-0" />
+                    <label htmlFor="registered-from-filter" className="text-[11px] font-bold text-indigo-900 whitespace-nowrap">
+                      Registered From:
+                    </label>
+                    <input
+                      id="registered-from-filter"
+                      type="date"
+                      value={registeredFromDate}
+                      onChange={(e) => setRegisteredFromDate(e.target.value)}
+                      className="bg-transparent text-xs font-bold text-indigo-900 outline-none cursor-pointer"
+                      title="Show only members who registered on or after this date"
+                    />
+                    {registeredFromDate && (
+                      <button
+                        type="button"
+                        onClick={() => setRegisteredFromDate('')}
+                        className="p-0.5 text-indigo-600 hover:text-indigo-900 hover:bg-indigo-100 rounded-md cursor-pointer transition-colors"
+                        title="Clear date filter"
+                        aria-label="Clear registered from date filter"
+                      >
+                        <X size={12} />
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
 
@@ -3607,11 +3832,10 @@ export default function AdminDashboard() {
                           </th>
                           <th className="p-5">Member</th>
                           <th className="p-5">WhatsApp Community</th>
+                          <th className="p-5 whitespace-nowrap">Date Registered</th>
                           <th className="p-5">Role</th>
                           <th className="p-5">Days Attended</th>
                           <th className="p-5">Minutes Today</th>
-                          <th className="p-5">Minutes This Year</th>
-                          <th className="p-5">Total Prayer Time</th>
                           <th className="p-5">Location</th>
                           <th className="p-5 text-right min-w-[280px]">Attendance & Actions</th>
                         </tr>
@@ -3622,8 +3846,6 @@ export default function AdminDashboard() {
                           const daysCount = m.attendanceCount || (m.attendanceDaysList?.length || 0);
                           const todayAttendance = getProfileAttendanceForDate(m, todayDateStr, todayDateStr);
                           const todayMins = todayAttendance.minutes;
-                          const yearMins = m.thisYearMinutes || m.thisWeekMinutes || 0;
-                          const totalMins = m.totalMinutes || 0;
                           const memberCommunity = getMemberWhatsAppCommunity(m);
                           const isProtected = isAccountProtected(m);
                           const isSelf = user?.uid === m.uid;
@@ -3801,6 +4023,25 @@ export default function AdminDashboard() {
                                   </div>
                                 </div>
                               </td>
+                              <td className="p-5 whitespace-nowrap">
+                                {(() => {
+                                  const regDisplay = formatMemberRegDisplay(m);
+                                  if (!regDisplay) {
+                                    return <span className="text-xs font-medium text-gray-400">—</span>;
+                                  }
+                                  return (
+                                    <div className="flex flex-col">
+                                      <span className="text-xs font-bold text-[#1A1F3C] flex items-center gap-1">
+                                        <Calendar size={11} className="text-indigo-500 shrink-0" />
+                                        <span>{regDisplay.date}</span>
+                                      </span>
+                                      <span className="text-[10px] font-medium text-gray-400 pl-4">
+                                        {regDisplay.time}
+                                      </span>
+                                    </div>
+                                  );
+                                })()}
+                              </td>
                               <td className="p-5">
                                 <select 
                                   value={m.role}
@@ -3829,14 +4070,6 @@ export default function AdminDashboard() {
                                 <span className="bg-amber-50 text-amber-700 border border-amber-200 px-2.5 py-1 rounded-lg text-xs font-mono font-black">
                                   {todayMins} mins
                                 </span>
-                              </td>
-                              <td className="p-5 font-bold text-blue-600">
-                                <span className="bg-blue-50 text-blue-700 border border-blue-200 px-2.5 py-1 rounded-lg text-xs font-mono font-black">
-                                  {yearMins} mins
-                                </span>
-                              </td>
-                              <td className="p-5 font-black text-[#F26522]">
-                                {formatMinutesToHours(totalMins)}
                               </td>
                               <td className="p-5 font-medium text-gray-500 text-xs">
                                 {m.country || 'International'}
@@ -4635,7 +4868,6 @@ export default function AdminDashboard() {
                         <tr className="bg-gray-50/80 border-b border-gray-100 text-[10px] font-black uppercase tracking-widest text-gray-400">
                           <th className="p-5">Visitor Name & Details</th>
                           <th className="p-5">Today's Prayer Time</th>
-                          <th className="p-5">Yearly Cumulative Time</th>
                           <th className="p-5">Device / Platform</th>
                           <th className="p-5">Last Active</th>
                           <th className="p-5 text-right">Actions</th>
@@ -4645,8 +4877,6 @@ export default function AdminDashboard() {
                         {filteredGuestRecords.map((g) => {
                           const todaySecs = g.todaySeconds || 0;
                           const todayMins = g.todayMinutes || Math.floor(todaySecs / 60);
-                          const yearlySecs = g.yearlySeconds || g.totalSeconds || 0;
-                          const yearlyMins = g.yearlyMinutes || g.totalMinutes || Math.floor(yearlySecs / 60);
 
                           return (
                             <tr key={g.id} className="transition-colors hover:bg-gray-50/50">
@@ -4684,13 +4914,6 @@ export default function AdminDashboard() {
                                     0 mins <span className="text-[10px] text-gray-400 block">(Awaiting session)</span>
                                   </span>
                                 )}
-                              </td>
-                              <td className="p-5">
-                                <span className="bg-blue-50 text-blue-700 border border-blue-200 px-3 py-1.5 rounded-xl text-xs font-mono font-black inline-flex items-center space-x-1">
-                                  <Clock size={12} className="mr-1 text-blue-500" />
-                                  <span>{formatMinutesToHours(yearlyMins)}</span>
-                                  <span className="text-[10px] text-blue-400 font-normal">({yearlyMins}m)</span>
-                                </span>
                               </td>
                               <td className="p-5 font-medium text-gray-600 text-xs">
                                 <div className="flex items-center space-x-1.5">
@@ -7023,6 +7246,86 @@ export default function AdminDashboard() {
           {/* ADMIN STAFF TAB */}
           {activeTab === 'admins' && isSuperAdmin && (
             <AdminStaffManagementTab members={members} />
+          )}
+
+          {/* NEW MEMBERS & STAFF ACTIVITY LOG TAB */}
+          {activeTab === 'activity-log' && (
+            <ActivityLogTab members={members} isSuperAdmin={isSuperAdmin} />
+          )}
+
+          {/* Delete All Members Typed Confirmation Modal */}
+          {showDeleteAllMembersModal && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
+              <div className="bg-white rounded-3xl p-6 max-w-md w-full shadow-2xl border border-rose-100 space-y-5">
+                <div className="flex items-start gap-3">
+                  <div className="w-12 h-12 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
+                    <AlertTriangle size={24} />
+                  </div>
+                  <div>
+                    <h4 className="font-black text-[#1A1F3C] text-lg">Delete All Member Records?</h4>
+                    <p className="text-xs font-medium text-gray-600 mt-1">
+                      This will permanently remove all <strong>{deletableMembersList.length}</strong> regular member record{deletableMembersList.length === 1 ? '' : 's'} so real members can register fresh.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-3 text-xs font-bold text-emerald-900">
+                  Protected: Your master admin accounts, staff accounts, and your own login will <strong>not</strong> be deleted.
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowDeleteAllMembersModal(false);
+                    setShowBackupModal(true);
+                  }}
+                  className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-gray-100 hover:bg-gray-200 text-[#1A1F3C] rounded-xl text-xs font-black uppercase tracking-wider cursor-pointer transition-all"
+                >
+                  <Database size={14} className="text-[#F26522]" />
+                  <span>Open Backup First</span>
+                </button>
+
+                <div className="space-y-1.5">
+                  <label htmlFor="confirm-delete-all-members" className="block text-xs font-bold text-gray-700">
+                    Type <span className="font-mono font-black text-rose-700">DELETE ALL</span> to confirm:
+                  </label>
+                  <input
+                    id="confirm-delete-all-members"
+                    type="text"
+                    value={deleteAllMembersConfirmText}
+                    onChange={(e) => setDeleteAllMembersConfirmText(e.target.value)}
+                    placeholder="DELETE ALL"
+                    className="w-full px-3.5 py-2.5 border border-gray-300 rounded-xl text-sm font-mono font-bold text-[#1A1F3C] outline-none focus:ring-2 focus:ring-rose-500"
+                    autoComplete="off"
+                  />
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowDeleteAllMembersModal(false);
+                      setDeleteAllMembersConfirmText('');
+                    }}
+                    disabled={isDeletingAllMembers}
+                    className="px-4 py-2.5 rounded-xl text-xs font-bold bg-gray-100 hover:bg-gray-200 text-gray-700 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDeleteAllMembers}
+                    disabled={
+                      isDeletingAllMembers ||
+                      deleteAllMembersConfirmText.trim().toUpperCase() !== 'DELETE ALL'
+                    }
+                    className="px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider bg-rose-600 hover:bg-rose-700 text-white cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    {isDeletingAllMembers ? 'Deleting...' : `Delete ${deletableMembersList.length} Members`}
+                  </button>
+                </div>
+              </div>
+            </div>
           )}
 
           {showEstherGroupModal && (

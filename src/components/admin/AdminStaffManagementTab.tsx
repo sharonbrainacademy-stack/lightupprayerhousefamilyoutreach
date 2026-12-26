@@ -13,6 +13,7 @@ import { db } from '../../lib/firebase';
 import { UserProfile } from '../../types';
 import { useAuth, SUPER_ADMIN_EMAILS } from '../../lib/auth';
 import { handleFirestoreError, OperationType } from '../../lib/firestore-errors';
+import { logActivity } from '../../lib/activityLog';
 
 interface AdminStaffManagementTabProps {
   members: UserProfile[];
@@ -67,6 +68,14 @@ export default function AdminStaffManagementTab({ members }: AdminStaffManagemen
     try {
       const ok = await updateAdminPassword(newPasswordValue);
       if (ok) {
+        void logActivity({
+          category: 'staff_action',
+          action: 'Updated Admin Password',
+          actorName: profile?.displayName || user?.email || 'Admin Staff',
+          actorEmail: user?.email || undefined,
+          actorRole: profile?.role,
+          details: 'Changed personal admin passcode',
+        });
         setPassChangeSuccess('Your admin password has been updated successfully!');
         setNewPasswordValue('');
         setConfirmPasswordValue('');
@@ -124,6 +133,15 @@ export default function AdminStaffManagementTab({ members }: AdminStaffManagemen
 
         const targetMember = members.find(m => m.uid === selectedMemberUid);
         await updateDoc(doc(db, 'users', selectedMemberUid), { role: newAdminRole });
+        void logActivity({
+          category: 'staff_action',
+          action: 'Promoted Admin Staff',
+          actorName: profile?.displayName || user?.email || 'Super Admin',
+          actorEmail: user?.email || undefined,
+          actorRole: profile?.role,
+          targetName: targetMember?.displayName || targetMember?.email || selectedMemberUid,
+          details: `Assigned role: ${newAdminRole}`,
+        });
         setFeedback({ 
           type: 'success', 
           message: `Promoted ${targetMember?.email || 'Member'} to ${newAdminRole === 'super_admin' ? 'Super Admin' : 'Admin Assistant'} successfully!` 
@@ -158,6 +176,15 @@ export default function AdminStaffManagementTab({ members }: AdminStaffManagemen
             message: `Pre-authorized ${cleanEmail} as ${newAdminRole === 'super_admin' ? 'Super Admin' : 'Admin Assistant'}. When they log in with Google, their admin privileges will be activated automatically!` 
           });
         }
+        void logActivity({
+          category: 'staff_action',
+          action: 'Added Admin Staff',
+          actorName: profile?.displayName || user?.email || 'Super Admin',
+          actorEmail: user?.email || undefined,
+          actorRole: profile?.role,
+          targetName: cleanEmail,
+          details: `Assigned role: ${newAdminRole}`,
+        });
       }
 
       setTimeout(() => {
@@ -192,6 +219,15 @@ export default function AdminStaffManagementTab({ members }: AdminStaffManagemen
 
     try {
       await updateDoc(doc(db, 'users', targetAdmin.uid), { role: newRole });
+      void logActivity({
+        category: 'staff_action',
+        action: 'Updated Staff Role',
+        actorName: profile?.displayName || user?.email || 'Super Admin',
+        actorEmail: user?.email || undefined,
+        actorRole: profile?.role,
+        targetName: targetAdmin.displayName || targetAdmin.email || targetAdmin.uid,
+        details: `Changed role to ${newRole}`,
+      });
     } catch (err) {
       console.error('Error modifying admin role:', err);
       handleFirestoreError(err, OperationType.UPDATE, `users/${targetAdmin.uid}`);

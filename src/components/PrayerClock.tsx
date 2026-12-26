@@ -99,7 +99,6 @@ export function PrayerClock() {
             <div className="flex items-center space-x-4 text-xs font-black text-[#1A1F3C]">
               <span>Days Attended: <strong className="text-[#F26522]">{profile?.attendanceCount || (profile?.attendanceDaysList?.length || 0)}</strong></span>
               <span>Today: <strong className="text-emerald-600">{freshTodayMinutes} mins</strong></span>
-              <span>This Year: <strong className="text-blue-600">{profile?.thisYearMinutes || profile?.thisWeekMinutes || 0} mins</strong></span>
             </div>
           </div>
 

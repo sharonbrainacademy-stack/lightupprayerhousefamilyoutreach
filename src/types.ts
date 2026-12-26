@@ -25,6 +25,8 @@ export interface UserProfile {
   trafficSource?: string;
   attendanceCount: number;
   joinedAt: string;
+  registeredAt?: any;
+  createdAt?: any;
   // Enhanced Attendance & Prayer Time fields
   totalMinutes?: number;
   thisYearMinutes?: number;
